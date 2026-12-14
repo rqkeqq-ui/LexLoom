@@ -2,6 +2,8 @@
 
 <p align="center">Interface · English · Русский · Deutsch · Español · Français · 简体中文 · 한국어</p>
 
+<p align="center">Games · Crusader Kings III · Hearts of Iron IV · Stellaris · Victoria 3<br>Imperator: Rome · Europa Universalis IV · Europa Universalis V</p>
+
 <p align="center"><a href="https://github.com/rqkeqq-ui/LexLoom/releases/latest"><img src="docs/images/en/download.png" alt="Download" width="144"></a> <a href="docs/USER_GUIDE.en.md"><img src="docs/images/en/guide.png" alt="User guide" width="140"></a> <a href="docs/README.ru.md"><img src="docs/images/en/lang.png" alt="Русский" width="102"></a></p>
 
 ### Downloaded a mod or a whole collection that’s missing a translation?
@@ -127,22 +129,22 @@ In **API settings**, select Google Cloud Translation, DeepL or Yandex Translate 
 
 ## Check a translation before publishing
 
-![Translation comparison](docs/images/comparison-en.png)
+![Translation comparison](docs/images/en/comparison-dark.png)
 
 In the first row, `Go to $CITY$` became “В город” (“To the city”). The translation dropped `$CITY$`, so the city’s name won’t appear. The second row still contains the original English. Both entries exist in the file, but both need a closer look.
 
-![Strings](docs/images/en/editor.png)
+![Strings](docs/images/en/editor-dark.png)
 
 - **In the editor**, compare each translation with the source. Restore missing variables, check game markup and leave intentionally blank lines empty.
 - **In the glossary**, record your preferred names for titles and territories. Use translation memory to find phrases you’ve translated before.
 - **To work outside LexLoom**, export XLIFF for a translation editor or JSONL with a prompt for a chat. You can split a large job into parts and import the replies together.
 - **After a mod update**, review new lines separately from changed ones. Create a patch to distribute your translation separately. Check your backups before writing files again. You can undo applied translations in the action history.
 
-![Glossary](docs/images/en/glossary.png)
+![Glossary](docs/images/en/glossary-dark.png)
 
 **Localization checks.** Jump from an error to the affected line, inspect the markup and run the check again after editing.
 
-![Diagnostics](docs/images/en/checks.png)
+![Diagnostics](docs/images/en/checks-dark.png)
 
 <a id="workshop"></a>
 
