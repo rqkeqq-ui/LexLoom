@@ -271,14 +271,18 @@ CATALOG = {
 def connection(game: str) -> dict:
     item = profile(game)
     root = Path(__file__).resolve().parents[2]
-    if not Path(sys.executable).is_file() or not (root/'ck3loc/__main__.py').is_file():
+    frozen = getattr(sys, 'frozen', False)
+    if not frozen and not (root/'ck3loc/__main__.py').is_file():
         raise ValueError('Не найден запускатель LexLoom')
     interpreter = Path(sys.executable)
-    if interpreter.name.lower()=='pythonw.exe':
+    if frozen:
+        root = interpreter.parent
+    elif interpreter.name.lower()=='pythonw.exe':
         interpreter = interpreter.with_name('python.exe')
     if not interpreter.is_file():
         raise ValueError('Не найден консольный Python')
-    config = dict(command=str(interpreter),args=['-m','ck3loc','mcp','--game',game],cwd=str(root))
+    args = [] if frozen else ['-m', 'ck3loc']
+    config = dict(command=str(interpreter), args=[*args, 'mcp', '--game', game], cwd=str(root))
     config_text = json.dumps({'mcpServers':{'lexloom':config}},ensure_ascii=False,indent=2)
     from ck3loc.core.i18n import current_language
     language = current_language()
@@ -306,7 +310,8 @@ def check_connection(game: str) -> int:
                 ('tools/call',dict(name='library_list',arguments={'limit':1}))]
     messages = [dict(jsonrpc='2.0',method=method,params=params,**({} if i==1 else {'id':i}))
                 for i,(method,params) in enumerate(requests)]
-    proc = subprocess.run([cfg['command'],'-X','utf8',*cfg['args']],cwd=cfg['cwd'],
+    flags = [] if getattr(sys, 'frozen', False) else ['-X', 'utf8']
+    proc = subprocess.run([cfg['command'], *flags, *cfg['args']],cwd=cfg['cwd'],
                           input=''.join(json.dumps(r)+'\n' for r in messages),timeout=15,
                           capture_output=True,encoding='utf-8',
                           creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))

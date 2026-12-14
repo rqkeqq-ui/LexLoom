@@ -46,7 +46,9 @@ def main() -> None:
             env = dict(os.environ, CK3LOC_DATA=temporary, CK3LOC_PDX_MOD_DIR=str(data / "mods"),
                        QT_QPA_PLATFORM="offscreen")
             try:
-                subprocess.run([str(executable), "--smoke-test"], env=env, check=True, timeout=45)
+                env.pop("PYTHONPATH", None)
+                env.pop("PYTHONHOME", None)
+                subprocess.run([str(executable), "--smoke-test"], cwd=data, env=env, check=True, timeout=60)
             except (subprocess.SubprocessError, OSError):
                 for log in data.glob("*.log"):
                     print(log.read_text(encoding="utf-8", errors="replace"))

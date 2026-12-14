@@ -2,6 +2,8 @@
 
 ### New in 1.0.0
 
+**Updated packages.** If the previous 1.0.0 build reported a missing LexLoom launcher, download the archive again and extract it to a new folder. On Windows, open `LexLoom.exe`. The app now starts without looking for Python source files. Your translations stay in the existing data folder.
+
 ### Redesigned interface and mod library
 
 - **A new workspace.** Open your library, translation search, glossary, API settings and MCP connection from the sidebar. Each mod has a dedicated view for source text, translations, checks and writing files.
@@ -65,6 +67,8 @@ Download updates manually from GitHub. LexLoom does not install them automatical
 ## Русский
 
 ### Новое в 1.0.0
+
+**Обновлённые сборки.** Если при запуске 1.0.0 появлялась ошибка «Не найден запускатель LexLoom», скачайте архив заново и распакуйте в новую папку. В Windows откройте `LexLoom.exe`. Приложение больше не ищет исходные файлы Python при запуске. Переводы сохраняются в прежней папке данных.
 
 ### Новый интерфейс и библиотека модов
 

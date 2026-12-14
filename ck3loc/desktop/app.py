@@ -45,6 +45,8 @@ def startup_failure(exc: Exception) -> None:
         hint = f"\n\n{path}"
     except OSError:
         pass
+    if "--smoke-test" in sys.argv:
+        return
     QMessageBox.critical(None, "LexLoom", f"Не удалось открыть LexLoom.\n\n{exc}\n\n"
                          "Проверьте доступ к папке данных и совместимость версии базы. "
                          "Сохраните исходные файлы базы перед восстановлением из копии." + hint)
@@ -68,10 +70,12 @@ def main() -> int:
     from ck3loc.desktop.theme import stylesheet
 
     app.setStyleSheet(stylesheet(settings.get("theme") or "dark"))
-    if not settings.get("ui_lang") and not smoke_test:
+    if not settings.get("ui_lang") or smoke_test:
         from .welcome import Welcome
 
         wizard = Welcome()
+        if smoke_test:
+            QTimer.singleShot(100, wizard.accept)
         if not wizard.exec():
             return 0
         wizard.deleteLater()
@@ -100,6 +104,12 @@ def main() -> int:
 
 def _smoke_imports() -> None:
     """Собранный бинарник должен содержать модули, которые грузятся лениво."""
+    if getattr(sys, "frozen", False):
+        from ck3loc.app.operations import check_connection
+
+        check_connection("ck3")
+    import aiosteampy  # noqa: F401
+    import qrcode  # noqa: F401
     import filelock  # noqa: F401
     import httpx  # noqa: F401
     import jwt
