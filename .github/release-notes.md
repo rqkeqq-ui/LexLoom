@@ -1,41 +1,43 @@
 ## English
 
-### New in 0.3.1
+### New in 1.0.0
 
-- **Translation no longer stalls on one bad batch:** when a translator (an AI model or a service) returns fewer lines than requested — it dropped blank or code-only lines, or cut off a long answer — the app now splits that batch in half and retries it, down to a single line, instead of pausing the whole job. Finished lines are kept, and the rest can be resumed.
-- **The progress bar keeps moving:** the counter now advances for every batch, including the ones that failed, so a single error no longer leaves it stuck at "Translated 0 of N".
-- **Lines with nothing to translate are skipped:** empty values, whitespace and strings made only of game codes, digits or punctuation are no longer sent to the translator — these were the usual cause of a missing line in the answer. They are kept exactly as they are.
-- **ChatGPT output limit:** an answer cut off by the model's output limit is now treated as an incomplete batch and retried in smaller parts, instead of stopping the job as an account or quota problem.
+- **CK3 Localization Manager is now LexLoom.** Open your mod library to look for Workshop translations and see which lines are still missing.
+- **Translate a collection.** Select mods in the library and translate the missing lines. The portable app includes everything you need for this. To have Codex look for translations via MCP, you’ll also need the LexLoom source code and Python 3.12.
+- **Review before writing.** Open the draft, select the translations you want and apply them. Writing to the game is a separate step.
 
-**Supported interface languages: English, Russian, German, French, Spanish, Simplified Chinese, and Korean.**
-
-Download and extract the **entire archive** into a new folder. No Python installation needed. Translation data stays in your user profile (`%LOCALAPPDATA%/ck3loc` on Windows, `~/ck3loc` on Linux/macOS). On first launch the database is upgraded; a backup copy of the previous database is saved next to it. Existing translations keep their history; older machine translations without a known provider are shown as "unknown" rather than guessed.
+Extract the entire archive into a new folder. No Python installation is needed. Your translations, settings and history stay in `%LOCALAPPDATA%\ck3loc` on Windows or `~/ck3loc` on Linux and macOS. Keep your existing data folder when upgrading.
 
 | Platform | Archive | Open |
-| --- | --- | --- |
-| Windows x64 | `CK3LocalizationManager-0.3.1-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
-| Linux x64 | `CK3LocalizationManager-0.3.1-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
-| macOS Apple Silicon | `CK3LocalizationManager-0.3.1-darwin-arm64.zip` | `CK3LocalizationManager.app` |
+|---|---|---|
+| Windows x64 | `CK3LocalizationManager-1.0.0-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
+| Linux x64 | `CK3LocalizationManager-1.0.0-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
+| macOS 14+ Apple Silicon | `CK3LocalizationManager-1.0.0-darwin-arm64.zip` | `CK3LocalizationManager.app` |
 
-Each archive has a matching `.sha256` file. Linux targets Ubuntu 22.04+ with a graphical desktop and system graphics libraries. macOS requires macOS 14+ on Apple Silicon; no Intel build. Binaries are not signed by a commercial publisher; macOS is ad-hoc signed and not notarized. Linux and macOS use with real game libraries remains preliminary despite native build and launch checks.
+Each archive comes with a `.sha256` file. Linux targets Ubuntu 22.04+ with a graphical desktop. Linux and macOS support is preliminary. No commercial code signature. The macOS app is ad-hoc signed and has not been notarized.
 
-Updates are downloaded manually from GitHub, not installed automatically. Your saved translations and settings are preserved.
+Interface languages include English, Russian, Spanish, French, German, Simplified Chinese and Korean.
 
----
+Download updates manually from GitHub. LexLoom does not install them automatically. The optional [Community Database](https://steamcommunity.com/sharedfiles/filedetails/?id=3799038632) is available separately on Steam Workshop. **Leave it disabled in your CK3 playset.**
 
 ## Русский
 
-### Новое в 0.3.1
+### Новое в 1.0.0
 
-- **Перевод больше не встаёт из-за одного неудачного батча:** если переводчик (нейросеть или сервис) вернул меньше строк, чем просили — выбросил пустые или кодовые строки либо обрезал длинный ответ — приложение делит такой батч надвое и повторяет его, вплоть до одной строки, вместо остановки всего задания. Готовые строки сохраняются, остальное можно продолжить.
-- **Полоса прогресса больше не замирает:** счётчик двигается для каждой обработанной пачки, в том числе неудачной, поэтому одна ошибка больше не оставляет «Переведено 0 из N».
-- **Строки, где переводить нечего, пропускаются:** пустые значения, одни пробелы, а также строки только из игровых кодов, цифр и знаков больше не отправляются переводчику — именно из-за них чаще всего не совпадало число строк в ответе. Такие строки сохраняются как есть.
-- **Лимит вывода ChatGPT:** ответ, обрезанный лимитом вывода модели, теперь считается неполным батчем и повторяется меньшими частями, а не останавливает задание как проблема аккаунта или лимита.
+- **CK3 Localization Manager теперь называется LexLoom.** Откройте библиотеку модов, чтобы найти русификаторы в Мастерской Steam и посмотреть, каких строк не хватает.
+- **Перевод коллекции.** Выберите моды в библиотеке и переведите недостающие строки. Для этого достаточно распаковать приложение. Если хотите поручить поиск переводов Codex через MCP, дополнительно понадобятся исходники LexLoom и Python 3.12.
+- **Проверка перед записью.** Откройте черновик, выберите нужные переводы и примените их. Запись в игру выполняется отдельно.
 
-Языки интерфейса: английский, русский, немецкий, французский, испанский, китайский (упрощённый) и корейский.
+Распакуйте архив целиком в новую папку. Устанавливать Python не нужно. Переводы, настройки и история остаются в `%LOCALAPPDATA%\ck3loc` на Windows или `~/ck3loc` на Linux и macOS. При обновлении сохраните эту папку.
 
-Полностью распакуйте архив своей платформы в новую папку. Python не нужен. Переводы остаются в профиле пользователя (`%LOCALAPPDATA%/ck3loc` в Windows, `~/ck3loc` в Linux/macOS). При первом запуске база обновляется, рядом сохраняется копия прежней базы. История переводов сохраняется; старые машинные переводы без известного провайдера показываются как «неизвестный источник», а не угадываются.
+| Платформа | Архив | Что открыть |
+|---|---|---|
+| Windows x64 | `CK3LocalizationManager-1.0.0-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
+| Linux x64 | `CK3LocalizationManager-1.0.0-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
+| macOS 14+ Apple Silicon | `CK3LocalizationManager-1.0.0-darwin-arm64.zip` | `CK3LocalizationManager.app` |
 
-Загрузки: Windows x64 — `CK3LocalizationManager-0.3.1-windows-x86_64.zip` (`CK3LocalizationManager.exe`); Linux x64 — `CK3LocalizationManager-0.3.1-linux-x86_64.tar.gz` (`CK3LocalizationManager`), Ubuntu 22.04+ с графическим рабочим столом; macOS 14+ Apple Silicon — `CK3LocalizationManager-0.3.1-darwin-arm64.zip` (`CK3LocalizationManager.app`), без Intel-сборки. Рядом с каждым архивом — файл `.sha256`. Коммерческой подписи нет; macOS подписана ad-hoc и не нотарифицирована. Linux/macOS пока предварительные для реальных игровых библиотек.
+К каждому архиву приложен файл `.sha256`. Для Linux нужна графическая среда, ориентир — Ubuntu 22.04 и новее. Поддержка Linux и macOS предварительная. Коммерческой подписи нет. У приложения для macOS локальная подпись ad-hoc, нотарификацию Apple оно не проходило.
 
-Обновления скачиваются вручную с GitHub и не устанавливаются автоматически. Сохранённые переводы и настройки остаются на месте.
+Языки интерфейса — русский, английский, испанский, французский, немецкий, упрощённый китайский и корейский.
+
+Обновления скачиваются с GitHub вручную. LexLoom не устанавливает их автоматически. Дополнительная [Community Database](https://steamcommunity.com/sharedfiles/filedetails/?id=3799038632) доступна отдельно в Мастерской Steam. **Не включайте её в игровой набор CK3.**

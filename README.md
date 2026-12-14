@@ -8,71 +8,99 @@ That’s why I built LexLoom. It searches for translations across your collectio
 
 [Download LexLoom](https://github.com/rqkeqq-ui/LexLoom/releases/latest) · [User guide](https://github.com/rqkeqq-ui/LexLoom/blob/main/docs/USER_GUIDE.en.md) · [Русский](https://github.com/rqkeqq-ui/LexLoom/blob/main/docs/README.ru.md)
 
-![Mod library](docs/images/01-library.png)
+[Installation](#install) · [Codex and MCP](#mcp) · [Quick translation](#quick) · [For translators](#review) · [Support the project](#support)
 
+**Translate a collection.** Select mods in the library and translate the missing lines. The portable app includes everything you need for this. To have Codex look for translations via MCP, you’ll also need the LexLoom source code and Python 3.12.
 
-### Your whole library at a glance
+<a id="mcp"></a>
 
-Scan Steam Workshop subscriptions and local CK3 mods together. Choose your local mod folder in Settings; local mods also work without Steam. Find untranslated mods, incomplete localizations and separate translation mods. Coverage measures matching localization keys; translation quality still needs a human review.
+## Translate a collection with Codex
 
-### Translate your way
+MCP lets Codex read your LexLoom library. You don’t need to look up the Workshop link. If several collections match, Codex will ask you to pick one.
 
-Export a JSONL task with a ready-to-use prompt, send it to ChatGPT, DeepSeek or another chat, then import the result. No API key is needed for this workflow; free access depends on the chat service. Or translate in the app: "Google Translate · free" works without a key (unofficial public gateway with rate limits), Google Cloud, DeepL, Yandex, Claude and OpenAI-compatible APIs work with your key, and a local AI server (LM Studio, llama.cpp, Ollama) works by URL without a key. A ChatGPT subscription can be used through Sign in with ChatGPT (preview, paid plan required). Provider pricing and limits apply. XLIFF exchange is available for translation tools.
+1. Download and extract the [LexLoom source code](https://github.com/rqkeqq-ui/LexLoom/archive/refs/heads/main.zip). On Windows with Python 3.12 installed, run `install.bat`, then `run.bat`.
+2. Select Crusader Kings III, choose your mods folder and open the library. Make sure your downloads appear there.
+3. Open **MCP**, copy the setup prompt and paste it into Codex. Keep Steam passwords and translation API keys out of the chat.
+4. Ask Codex to list your mods without making any changes. If the list matches your library, send the prompt below.
 
-### Keep the work you have already done
+<details>
+<summary>Example request</summary>
 
-The app writes its own translation files while preserving the mod author's original files. Write into the mod directory or create a separate patch mod. Local history, backups and change tracking help restore app-generated translations after Steam updates. Translate new or changed source text separately.
+```text
+I just downloaded a CK3 mod collection from Steam Workshop. Find it in LexLoom. If several collections match, list their names and ask me which one to use.
 
-### Consistent terms. Game syntax under control.
+Check every installed mod in that collection for an up-to-date Workshop translation in my language. Keep any suitable translations I already have. Show me what you found and wait for my approval before installing missing translations. Ask me if you’re unsure which one fits.
 
-Review the original and translated text side by side. A custom glossary and translation memory help keep your terminology consistent; vanilla references can be extracted from your installed CK3. Token validation detects missing variables, formatting tags and commands before writing. Always review the text and test it in game.
+Wait for the downloads to finish, then check what’s still in English. Translate any mods that have no translation. For partially translated mods, fill in only the gaps. Use Codex and preserve existing translations, variables and game markup.
 
-## See it in action
+Show me the drafts for review. Once I approve them, apply the translations and ask separately before writing files. Check that the collection is ready to play. Summarize what you installed, what you translated yourself and what still needs my attention.
+```
 
-| Mod overview | Translation editor |
-| --- | --- |
-| ![Mod overview](docs/images/02-mod.png) | ![Translation editor](docs/images/03-editor.png) |
-| **Glossary** | **Export for an AI chat** |
-| ![Glossary](docs/images/04-glossary.png) | ![Export dialog](docs/images/05-export.png) |
+</details>
 
-Actual application screens, shown in English with fictional demonstration mods. Download the full-resolution PNGs from [the gallery](docs/images).
+If Codex loses access after you move the folder, open LexLoom from its new location and copy the setup prompt again.
 
-## Get started in minutes
+<a id="quick"></a>
 
-1. Open [Releases](https://github.com/rqkeqq-ui/LexLoom/releases) and download the archive for your operating system.
-2. Extract the **entire archive**. Run `CK3LocalizationManager.exe` on Windows, `CK3LocalizationManager` on Linux, or the `.app` on macOS. No Python installation required.
-3. Choose your languages and scan your library. Set the Steam or local mod folder in Settings if it is not detected automatically.
-4. Open a mod, translate missing text, review the result and write your translation.
+## Translate a mod without Codex
 
-Windows x64, Linux x64 and macOS Apple Silicon are built separately. Check the release notes for available downloads and platform limitations. [User guide](docs/USER_GUIDE.en.md) · [Руководство на русском](docs/USER_GUIDE.ru.md).
+1. Open a mod in your library and select **Find translation**. If you find a suitable match, install it, wait for the download to finish, then check how many lines are still missing.
+2. Select **Quick translation** and choose the source and target languages. If a mod is only available in Korean, you can translate it directly into your language without an English version.
+3. Choose **Missing only** to keep existing translations. If the author rewrote some lines, review those separately with **Outdated only**.
+4. Choose a translation provider. Check the language, model, line count and number of requests. ChatGPT subscriptions and API access have separate billing and usage limits.
+5. Select **Start translation**. In the draft, select the lines you want to keep and click **Apply selection**. Click **Write to game** to make the translation available in the game.
 
-## Community Database — growing with the community
+<a id="review"></a>
 
-An optional dataset for links between mods and their translations, shared terminology and processing rules. Shared terminology is distributed through the Workshop subscription; the app itself does not include the dataset. Workshop supplies community data updates; translation links and mod rules are currently empty. Share verifiable suggestions through Issues.
+## Check a translation before publishing
 
-**[Subscribe to the Community Database on Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3799038632).** Wait for Steam to download the files, then open the app. If the database is missing, the startup reminder lets you open Workshop, check the download or continue without it. Subscribing is optional.
+![Translation comparison](docs/images/comparison-en.png)
 
-Subscribing downloads data, not the desktop application. **Do not enable the database in a playset.**
+In the first row, `Go to $CITY$` became “В город” (“To the city”). The translation dropped `$CITY$`, so the city’s name won’t appear. The second row still contains the original English. Both entries exist in the file, but both need a closer look.
 
-## Stay up to date
+- **In the editor**, compare each translation with the source. Restore missing variables, check game markup and leave intentionally blank lines empty.
+- **In the glossary**, record your preferred names for titles and territories. Use translation memory to find phrases you’ve translated before.
+- **To work outside LexLoom**, export XLIFF for a translation editor or JSONL with a prompt for a chat. You can split a large job into parts and import the replies together.
+- **After a mod update**, review new lines separately from changed ones. Create a patch to distribute your translation separately. Check your backups before writing files again. You can undo applied translations in the action history.
 
-The app checks for new stable releases at startup. **Update** opens the GitHub release, **Next time** postpones the reminder, and **Skip this version** hides that version only. You can also check manually in Settings. Download and extract the complete new archive; your saved translations stay in your user data folder.
+<a id="install"></a>
+
+## Installation and updates
+
+Extract the entire archive into a new folder. No Python installation is needed. Your translations, settings and history stay in `%LOCALAPPDATA%\ck3loc` on Windows or `~/ck3loc` on Linux and macOS. Keep your existing data folder when upgrading.
+
+| Platform | Archive | Open |
+|---|---|---|
+| Windows x64 | `CK3LocalizationManager-1.0.0-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
+| Linux x64 | `CK3LocalizationManager-1.0.0-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
+| macOS 14+ Apple Silicon | `CK3LocalizationManager-1.0.0-darwin-arm64.zip` | `CK3LocalizationManager.app` |
+
+Each archive comes with a `.sha256` file. Linux targets Ubuntu 22.04+ with a graphical desktop. Linux and macOS support is preliminary. No commercial code signature. The macOS app is ad-hoc signed and has not been notarized.
+
+Download updates manually from GitHub. LexLoom does not install them automatically. The optional [Community Database](https://steamcommunity.com/sharedfiles/filedetails/?id=3799038632) is available separately on Steam Workshop. **Leave it disabled in your CK3 playset.**
+
+Interface languages include English, Russian, Spanish, French, German, Simplified Chinese and Korean.
+
+[Report an issue](https://github.com/rqkeqq-ui/LexLoom/issues)
 
 ## Free and open source
 
 The app is free and open source under the [GNU GPL v3](LICENSE) (since 0.3.0; earlier versions were MIT). You may use, study, change and share it; modified versions you distribute must stay under the GPL with source code. Translation services may charge separately. This project is not affiliated with Paradox Interactive or Valve. Dependencies retain their [own licenses](docs/THIRD_PARTY_NOTICES.md).
 
-**Supported interface languages: English, Russian, German, French, Spanish, Simplified Chinese, and Korean.**
+
+<a id="support"></a>
 
 ## Support the project
 
 [Support development](docs/SUPPORT.md) · [User guide](docs/USER_GUIDE.en.md) · [Описание на русском](docs/README.ru.md)
 
 <details>
-<summary>Changelog</summary>
+<summary>New in 1.0.0</summary>
 
-## New in 0.3.0
+- **CK3 Localization Manager is now LexLoom.** Open your mod library to look for Workshop translations and see which lines are still missing.
+- **Translate a collection.** Select mods in the library and translate the missing lines. The portable app includes everything you need for this. To have Codex look for translations via MCP, you’ll also need the LexLoom source code and Python 3.12.
+- **Review before writing.** Open the draft, select the translations you want and apply them. Writing to the game is a separate step.
 
-Translations now go through a draft: export, import and translation never change a mod until you choose **Apply selected** and **Write translation to the game**. Fix individual lines even at 100%, split large AI jobs into parts and import all answers at once, undo applied translations in **Action history**, and selectively remove unreviewed Google/DeepL/Yandex results. Translation origin (LLM, service, manual, mod author…) is tracked separately from review status. See the [user guide](docs/USER_GUIDE.en.md).
+[All releases](https://github.com/rqkeqq-ui/LexLoom/releases)
 
 </details>
