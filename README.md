@@ -1,6 +1,6 @@
 <div align="center">
 
-# LexLoom — Paradox Localization Manager
+![LexLoom — Paradox Localization Manager](docs/images/lexloom.png)
 
 **Supported interface languages: English, Russian, German, French, Spanish, Simplified Chinese, and Korean.**
 

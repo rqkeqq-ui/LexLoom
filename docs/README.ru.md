@@ -1,6 +1,6 @@
 <div align="center">
 
-# LexLoom — Paradox Localization Manager
+![LexLoom — Paradox Localization Manager](images/lexloom.png)
 
 **Языки интерфейса: английский, русский, немецкий, французский, испанский, упрощённый китайский и корейский.**
 ### Больше историй на вашем языке.
