@@ -4,66 +4,43 @@
 
 <p align="center"><a href="https://github.com/rqkeqq-ui/LexLoom/releases/latest"><img src="docs/images/en/download.png" alt="Download" width="144"></a> <a href="docs/USER_GUIDE.en.md"><img src="docs/images/en/guide.png" alt="User guide" width="140"></a> <a href="docs/README.ru.md"><img src="docs/images/en/lang.png" alt="Русский" width="102"></a></p>
 
-### Translate a Crusader Kings III mod
+### Downloaded a mod or a whole collection that’s missing a translation?
 
-Double-click a mod in your library, then select **Quick translation**. You’ll see how many lines need work and the estimated number of requests before you send any text.
+I’d planned to spend the evening playing Crusader Kings III. Instead, I kept opening Steam Workshop tabs, looking for a translation for each mod.
+
+That’s why I built LexLoom. It searches for translations across your collection and shows you which lines still need work. If nobody’s translated a mod yet, you can translate the whole thing in LexLoom.
+
+<details>
+<summary>Contents</summary>
+
+- [Installation](#install)
+- [Collections](#library)
+- [MCP](#mcp)
+- [Quick translation](#quick)
+- [Web chat](#web)
+- [API](#api)
+- [Localization](#review)
+- [Steam Workshop](#workshop)
+- [Support](#support)
+
+</details>
+
+Double-click a mod in the library and select **Quick translation**. Before you send any text, you’ll see how many lines are left and the estimated number of requests.
+
+![Find VIET Events in the library, open the mod overview and preview Quick translation](docs/images/en/tour.gif)
 
 <a id="library"></a>
 
-## 1. Find your mod
-
-Select **Remaining** to sort installed mods by how many lines still need a translation. Already know the name? Search for it and double-click the row. We’ll use **VIET Events**.
-
-![Installed CK3 mods with translation progress and remaining line counts](docs/images/en/library.png)
-
-<a id="quick"></a>
-
-## 2. Check the mod overview
-
-In this example, **7,482 lines** are already translated and **734 remain**. Try **Find translation** first. If you find a good match, install it and check what’s left. To translate the remaining lines yourself, select **Quick translation**.
-
-![VIET Events overview with mod details, Find translation and Quick translation](docs/images/en/mod.png)
-
-## 3. Review the plan and choose how to save
-
-Check the languages and translation method. You can start with a built-in web translator without an API key. The example uses **Missing and outdated**. Choose **Missing only** to keep existing translations.
-
-![VIET Events translation plan showing line counts, estimated requests and Save as draft](docs/images/en/quick.png)
-
-**Save as draft** lets you read the results and choose what to apply. **Translate** applies the results directly to your project. Select **Write to game** separately when you’re ready to play.
-
-<details>
-<summary>Watch the steps from library to translation plan (GIF)</summary>
-
-![Searching for VIET Events, opening its overview and previewing the translation plan](docs/images/en/tour.gif)
-
-</details>
-
-## Advanced options
-
-Select **Advanced translation** in the mod overview for more control. [Review individual lines](#review) after an update, [find existing translations](#collections) for a collection or [use MCP](#mcp). You can also [use a browser chat](#web), [connect your own API](#api) or [publish a translation](#workshop).
-
-<details>
-<summary><b>Faster translation and large libraries</b></summary>
-
-- **Fewer requests to web translators.** Short lines used to go out one at a time. Automatic batching now groups up to eight lines per request. Set a custom batch size of up to 30 lines. LexLoom uses smaller groups for longer text to stay within service limits.
-- **Parallel batches.** Compatible web translators can process two batches at once. The time saved depends on text length and service limits.
-- **Line-by-line checks.** LexLoom checks line boundaries and game variables. If a response is incomplete, it retries in smaller batches.
-- **Shared rate limits.** When a web service asks LexLoom to wait, other jobs using that service respect the same pause.
-- **Faster library reloads.** LexLoom indexes files and reuses previously parsed data. Refresh one mod after editing it, or rebuild a damaged index without rebuilding your translation database.
-
-</details>
-
-<a id="collections"></a>
-
 ## Find collections and existing translations
+
+![Installed mods, search and sorting by remaining lines](docs/images/en/library.png)
 
 - **Find a collection without a link.** If the collection is already a playset in your launcher, use MCP to find it by name or select the active playset. Choose between matches when more than one fits.
 - **Search an entire playset.** Match installed mods with translations on Steam Workshop. Keep suitable translations and install only the ones you need.
 - **Compare before installing.** Open a match to see shared keys, missing entries and lines found only in the translation. LexLoom shows the size of the translation separately from how much of the original it covers.
 - **Recheck after downloading.** Recalculate missing lines using installed translations and load order. Translate whole mods where needed and fill only the gaps in the rest.
 
-[View screenshot — Find collections and existing translations](docs/images/en/hub.png)
+![Find collections and existing translations](docs/images/en/hub.png)
 
 <a id="mcp"></a>
 
@@ -76,7 +53,7 @@ Connect a compatible AI client to find a playset, look for translations and draf
 3. Open **MCP**, copy the setup prompt and paste it into your chat. Keep Steam passwords and translation API keys out of the chat.
 4. Ask your assistant to list your mods without making any changes. If the list matches your library, send the prompt below.
 
-[View screenshot — MCP](docs/images/en/mcp.png)
+![MCP](docs/images/en/mcp.png)
 
 <details>
 <summary>Example request</summary>
@@ -103,13 +80,40 @@ If your client loses access after you move the folder, open LexLoom from its new
 
 </details>
 
+<a id="quick"></a>
+
+## Quick translation
+
+1. Open a mod in your library and select **Find translation**. If you find a suitable match, install it, wait for the download to finish, then check how many lines are still missing.
+2. Select **Quick translation** and choose the source and target languages. If a mod is only available in Korean, you can translate it directly into your language without an English version.
+
+![Quick translation](docs/images/en/mod.png)
+
+3. Choose **Missing only** to keep existing translations. If the author rewrote some lines, review those separately with **Outdated only**.
+4. Choose a translation provider. Check the language, model, line count and number of requests. ChatGPT subscriptions and API access have separate billing and usage limits.
+
+![Quick translation](docs/images/en/quick.png)
+
+Choose a built-in web translator that works without a key. Select **Save as draft** to review the result or **Translate** to apply it to the project. Writing to the game is a separate step.
+
+<details>
+<summary><b>Faster translation and large libraries</b></summary>
+
+- **Fewer requests to web translators.** Short lines used to go out one at a time. Automatic batching now groups up to eight lines per request. Set a custom batch size of up to 30 lines. LexLoom uses smaller groups for longer text to stay within service limits.
+- **Parallel batches.** Compatible web translators can process two batches at once. The time saved depends on text length and service limits.
+- **Line-by-line checks.** LexLoom checks line boundaries and game variables. If a response is incomplete, it retries in smaller batches.
+- **Shared rate limits.** When a web service asks LexLoom to wait, other jobs using that service respect the same pause.
+- **Faster library reloads.** LexLoom indexes files and reuses previously parsed data. Refresh one mod after editing it, or rebuild a damaged index without rebuilding your translation database.
+
+</details>
+
 <a id="web"></a>
 
 ## AI chat in your browser
 
 Select **Export job…**, choose JSONL and set the size of each part. Send the files and instructions to your web chat. Save the replies and bring them back with **Import results…**. File exchange requires no API key.
 
-[View screenshot — AI chat in your browser](docs/images/en/export.png)
+![AI chat in your browser](docs/images/en/export.png)
 
 <a id="api"></a>
 
@@ -117,7 +121,7 @@ Select **Export job…**, choose JSONL and set the size of each part. Send the f
 
 In **API settings**, select Google Cloud Translation, DeepL or Yandex Translate and add your key. For your own OpenAI-compatible server, enter its URL and model. ChatGPT subscriptions and API usage are billed separately.
 
-[View screenshot — APIs and custom models](docs/images/en/api.png)
+![APIs and custom models](docs/images/en/api.png)
 
 <a id="review"></a>
 
@@ -127,28 +131,28 @@ In **API settings**, select Google Cloud Translation, DeepL or Yandex Translate 
 
 In the first row, `Go to $CITY$` became “В город” (“To the city”). The translation dropped `$CITY$`, so the city’s name won’t appear. The second row still contains the original English. Both entries exist in the file, but both need a closer look.
 
-[View screenshot — Strings](docs/images/en/editor.png)
+![Strings](docs/images/en/editor.png)
 
 - **In the editor**, compare each translation with the source. Restore missing variables, check game markup and leave intentionally blank lines empty.
 - **In the glossary**, record your preferred names for titles and territories. Use translation memory to find phrases you’ve translated before.
 - **To work outside LexLoom**, export XLIFF for a translation editor or JSONL with a prompt for a chat. You can split a large job into parts and import the replies together.
 - **After a mod update**, review new lines separately from changed ones. Create a patch to distribute your translation separately. Check your backups before writing files again. You can undo applied translations in the action history.
 
-[View screenshot — Glossary](docs/images/en/glossary.png)
+![Glossary](docs/images/en/glossary.png)
 
 **Localization checks.** Jump from an error to the affected line, inspect the markup and run the check again after editing.
 
-[View screenshot — Diagnostics](docs/images/en/checks.png)
+![Diagnostics](docs/images/en/checks.png)
 
 <a id="workshop"></a>
 
 ## Publish a translation on Steam Workshop
 
-[View screenshot — Workshop](docs/images/en/publish.png)
+![Workshop](docs/images/en/publish.png)
 
 Once your translation is ready, open the mod and select **Prepare publication…**. Add a cover, write descriptions in multiple languages, set the original mod as a dependency and choose game versions.
 
-[View screenshot — Steam Workshop](docs/images/en/publication.png)
+![Steam Workshop](docs/images/en/publication.png)
 
 For your first upload, configure SteamCMD and sign in to Steam. Open **Preview**, check the page and select **Publish on Steam…**. Choose visibility, confirm you have the rights to the material and approve the upload.
 
