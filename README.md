@@ -1,24 +1,15 @@
-<div align="center">
-
 ![LexLoom — Paradox Localization Manager](docs/images/lexloom.png)
 
-**Supported interface languages: English, Russian, German, French, Spanish, Simplified Chinese, and Korean.**
+### Downloaded a mod or a whole collection that’s missing a translation?
 
-### More stories in your language.
+I’d planned to spend the evening playing Crusader Kings III. Instead, I kept opening Steam Workshop tabs, looking for a translation for each mod.
 
-Translate mods, track changes and restore your work after updates.
+That’s why I built LexLoom. It searches for translations across your collection and shows you which lines still need work. If nobody’s translated a mod yet, you can translate the whole thing in LexLoom.
 
-LexLoom is being developed for Paradox games. The current 0.3.1 release is called **CK3 Localization Manager** and supports Crusader Kings III.
-
-[**Download the app**](https://github.com/rqkeqq-ui/LexLoom/releases) · [Steam Workshop Database](https://steamcommunity.com/sharedfiles/filedetails/?id=3799038632) · [User guide](docs/USER_GUIDE.en.md) · [Report an issue](https://github.com/rqkeqq-ui/LexLoom/issues) · [Русский](docs/README.ru.md)
-
-</div>
+[Download LexLoom](https://github.com/rqkeqq-ui/LexLoom/releases/latest) · [User guide](https://github.com/rqkeqq-ui/LexLoom/blob/main/docs/USER_GUIDE.en.md) · [Русский](https://github.com/rqkeqq-ui/LexLoom/blob/main/docs/README.ru.md)
 
 ![Mod library](docs/images/01-library.png)
 
-## Your favorite mod just updated. Keep its translation up to date, too.
-
-LexLoom brings mod translation into one place: find missing text, translate what you need and restore files created by the app. For players who want to understand every event, and translators who want to keep their progress through every update.
 
 ### Your whole library at a glance
 
@@ -55,10 +46,6 @@ Actual application screens, shown in English with fictional demonstration mods. 
 
 Windows x64, Linux x64 and macOS Apple Silicon are built separately. Check the release notes for available downloads and platform limitations. [User guide](docs/USER_GUIDE.en.md) · [Руководство на русском](docs/USER_GUIDE.ru.md).
 
-## New in 0.3.0
-
-Translations now go through a draft: export, import and translation never change a mod until you choose **Apply selected** and **Write translation to the game**. Fix individual lines even at 100%, split large AI jobs into parts and import all answers at once, undo applied translations in **Action history**, and selectively remove unreviewed Google/DeepL/Yandex results. Translation origin (LLM, service, manual, mod author…) is tracked separately from review status. See the [user guide](docs/USER_GUIDE.en.md).
-
 ## Community Database — growing with the community
 
 An optional dataset for links between mods and their translations, shared terminology and processing rules. Shared terminology is distributed through the Workshop subscription; the app itself does not include the dataset. Workshop supplies community data updates; translation links and mod rules are currently empty. Share verifiable suggestions through Issues.
@@ -75,4 +62,17 @@ The app checks for new stable releases at startup. **Update** opens the GitHub r
 
 The app is free and open source under the [GNU GPL v3](LICENSE) (since 0.3.0; earlier versions were MIT). You may use, study, change and share it; modified versions you distribute must stay under the GPL with source code. Translation services may charge separately. This project is not affiliated with Paradox Interactive or Valve. Dependencies retain their [own licenses](docs/THIRD_PARTY_NOTICES.md).
 
+**Supported interface languages: English, Russian, German, French, Spanish, Simplified Chinese, and Korean.**
+
+## Support the project
+
 [Support development](docs/SUPPORT.md) · [User guide](docs/USER_GUIDE.en.md) · [Описание на русском](docs/README.ru.md)
+
+<details>
+<summary>Changelog</summary>
+
+## New in 0.3.0
+
+Translations now go through a draft: export, import and translation never change a mod until you choose **Apply selected** and **Write translation to the game**. Fix individual lines even at 100%, split large AI jobs into parts and import all answers at once, undo applied translations in **Action history**, and selectively remove unreviewed Google/DeepL/Yandex results. Translation origin (LLM, service, manual, mod author…) is tracked separately from review status. See the [user guide](docs/USER_GUIDE.en.md).
+
+</details>
