@@ -1,5 +1,5 @@
 @echo off
-echo === CK3 Localization Manager: installation ===
+echo === LexLoom: installation ===
 where python >nul 2>nul
 if errorlevel 1 (
     echo Python not found. Install Python 3.12+ from python.org and re-run.

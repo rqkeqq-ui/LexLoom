@@ -43,7 +43,7 @@ def parse_release(data: dict, current: str) -> Release | None:
 
 
 def check_release(current: str) -> Release | None:
-    request = Request(API_URL, headers={"Accept": "application/vnd.github+json", "User-Agent": "CK3LocalizationManager"})
+    request = Request(API_URL, headers={"Accept": "application/vnd.github+json", "User-Agent": "LexLoom"})
     with urlopen(request, timeout=8) as response:
         body = response.read(1_000_001)
     if len(body) > 1_000_000:

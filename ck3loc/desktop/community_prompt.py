@@ -23,7 +23,7 @@ def database_status() -> DiscoveryResult:
 class CommunityPrompt(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("CK3 Localization Manager — Community Database")
+        self.setWindowTitle("LexLoom — Community Database")
         self.setMinimumWidth(560)
         layout = QVBoxLayout(self)
         layout.setSpacing(16)

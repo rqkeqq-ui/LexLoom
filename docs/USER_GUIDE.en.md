@@ -1,6 +1,6 @@
 # LexLoom — Paradox Localization Manager — User guide
 
-LexLoom is being developed for Paradox games. The current 0.3.1 release is called **CK3 Localization Manager** and supports Crusader Kings III.
+LexLoom helps you translate mods for Paradox games.
 
 [Русский](https://github.com/rqkeqq-ui/LexLoom/blob/main/docs/USER_GUIDE.ru.md) · [Download](https://github.com/rqkeqq-ui/LexLoom/releases/latest) · [Community Database](https://steamcommunity.com/sharedfiles/filedetails/?id=3799038632)
 
@@ -24,17 +24,15 @@ The CK3 profile reads v4 and the recognized v5 schema in place. Other games have
 
 Run `python -m ck3loc library --game ck3` for the library. The **MCP** page includes the local server configuration and a connection check. A connected client can read game texts, history, glossary entries and translation memory. Use a trusted client. The `--folder` option limits mod discovery only. Game history remains accessible.
 
-## Reference for the published 0.3.1 release
-
 ## Install and start
 
 Download the archive for your system from GitHub Releases. Extract **all files**, keeping the application and its accompanying folders together. Python is not required.
 
 | System | Download | Open |
 | --- | --- | --- |
-| Windows x64 | `windows-x86_64.zip` | `CK3LocalizationManager.exe` |
-| Linux x64 | `linux-x86_64.tar.gz` | `CK3LocalizationManager` |
-| macOS Apple Silicon | `darwin-arm64.zip` | `CK3LocalizationManager.app` |
+| Windows x64 | `LexLoom-1.0.0-windows-x86_64.zip` | `LexLoom.exe` |
+| Linux x64 | `LexLoom-1.0.0-linux-x86_64.tar.gz` | `LexLoom` |
+| macOS Apple Silicon | `LexLoom-1.0.0-darwin-arm64.zip` | `LexLoom.app` |
 
 On macOS you can move the app to Applications. Linux requires a graphical desktop and the system graphics libraries. Check the release notes for platform requirements. Current builds have no commercial publisher signature; macOS is not notarized. Intel Macs do not have a native build in this release.
 

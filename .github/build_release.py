@@ -26,16 +26,16 @@ def main() -> None:
     if (ROOT / "tests").is_dir():
         subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT, check=True)
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-                    ".github/CK3LocalizationManager.spec"], cwd=ROOT, check=True)
+                    ".github/LexLoom.spec"], cwd=ROOT, check=True)
     system = platform.system().lower()
     arch = platform.machine().lower().replace("amd64", "x86_64").replace("aarch64", "arm64")
     dist = ROOT / "dist"
-    package = dist / "CK3LocalizationManager"
+    package = dist / "LexLoom"
     if system == "darwin":
-        package = dist / "CK3LocalizationManager.app" / "Contents" / "Resources"
-    executable = dist / "CK3LocalizationManager" / ("CK3LocalizationManager.exe" if system == "windows" else "CK3LocalizationManager")
+        package = dist / "LexLoom.app" / "Contents" / "Resources"
+    executable = dist / "LexLoom" / ("LexLoom.exe" if system == "windows" else "LexLoom")
     if system == "darwin":
-        executable = dist / "CK3LocalizationManager.app" / "Contents" / "MacOS" / "CK3LocalizationManager"
+        executable = dist / "LexLoom.app" / "Contents" / "MacOS" / "LexLoom"
     if '--package-only' not in sys.argv:
         with tempfile.TemporaryDirectory() as temporary:
             data = Path(temporary)
@@ -63,19 +63,19 @@ def main() -> None:
                     target = package / "THIRD_PARTY_LICENSES" / distribution.metadata["Name"] / str(entry)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(source, target)
-    stem = dist / f"CK3LocalizationManager-{__version__}-{system}-{arch}"
+    stem = dist / f"LexLoom-{__version__}-{system}-{arch}"
     if system == "darwin":
         subprocess.run(["codesign", "--force", "--deep", "--sign", "-",
-                        str(dist / "CK3LocalizationManager.app")], check=True)
+                        str(dist / "LexLoom.app")], check=True)
         archive = str(stem) + ".zip"
         subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent",
-                        str(dist / "CK3LocalizationManager.app"), archive], check=True)
+                        str(dist / "LexLoom.app"), archive], check=True)
     else:
         archive = shutil.make_archive(str(stem), "zip" if system == "windows" else "gztar",
-                                      root_dir=dist, base_dir="CK3LocalizationManager")
+                                      root_dir=dist, base_dir="LexLoom")
     path = Path(archive)
     from audit_bundle import audit_bundle
-    audit_bundle(dist / ('CK3LocalizationManager.app' if system == 'darwin' else 'CK3LocalizationManager'), executable)
+    audit_bundle(dist / ('LexLoom.app' if system == 'darwin' else 'LexLoom'), executable)
     digest = hashlib.file_digest(path.open("rb"), "sha256").hexdigest()
     path.with_name(path.name + ".sha256").write_text(f"{digest}  {path.name}\n", encoding="utf-8")
     if os.environ.get('GITHUB_OUTPUT'):

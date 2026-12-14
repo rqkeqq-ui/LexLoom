@@ -71,9 +71,9 @@ Extract the entire archive into a new folder. No Python installation is needed. 
 
 | Platform | Archive | Open |
 |---|---|---|
-| Windows x64 | `CK3LocalizationManager-1.0.0-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
-| Linux x64 | `CK3LocalizationManager-1.0.0-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
-| macOS 14+ Apple Silicon | `CK3LocalizationManager-1.0.0-darwin-arm64.zip` | `CK3LocalizationManager.app` |
+| Windows x64 | `LexLoom-1.0.0-windows-x86_64.zip` | `LexLoom.exe` |
+| Linux x64 | `LexLoom-1.0.0-linux-x86_64.tar.gz` | `LexLoom` |
+| macOS 14+ Apple Silicon | `LexLoom-1.0.0-darwin-arm64.zip` | `LexLoom.app` |
 
 Each archive comes with a `.sha256` file. Linux targets Ubuntu 22.04+ with a graphical desktop. Linux and macOS support is preliminary. No commercial code signature. The macOS app is ad-hoc signed and has not been notarized.
 
@@ -97,7 +97,7 @@ The app is free and open source under the [GNU GPL v3](LICENSE) (since 0.3.0; ea
 <details>
 <summary>New in 1.0.0</summary>
 
-- **CK3 Localization Manager is now LexLoom.** Open your mod library to look for Workshop translations and see which lines are still missing.
+- Open your mod library to look for Workshop translations and see which lines are still missing.
 - **Translate a collection.** Select mods in the library and translate the missing lines. The portable app includes everything you need for this. To have Codex look for translations via MCP, you’ll also need the LexLoom source code and Python 3.12.
 - **Review before writing.** Open the draft, select the translations you want and apply them. Writing to the game is a separate step.
 

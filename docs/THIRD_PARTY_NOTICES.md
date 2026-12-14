@@ -1,6 +1,6 @@
 # Third-party software
 
-LexLoom — Paradox Localization Manager (formerly CK3 Localization Manager) is licensed under the GNU General Public License v3 (see LICENSE).
+LexLoom — Paradox Localization Manager is licensed under the GNU General Public License v3 (see LICENSE).
 Versions up to 0.2.0 were released under MIT. Bundled dependencies retain their own
 licenses; all of them are compatible with GPLv3.
 

@@ -71,9 +71,9 @@
 
 | Платформа | Архив | Что открыть |
 |---|---|---|
-| Windows x64 | `CK3LocalizationManager-1.0.0-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
-| Linux x64 | `CK3LocalizationManager-1.0.0-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
-| macOS 14+ Apple Silicon | `CK3LocalizationManager-1.0.0-darwin-arm64.zip` | `CK3LocalizationManager.app` |
+| Windows x64 | `LexLoom-1.0.0-windows-x86_64.zip` | `LexLoom.exe` |
+| Linux x64 | `LexLoom-1.0.0-linux-x86_64.tar.gz` | `LexLoom` |
+| macOS 14+ Apple Silicon | `LexLoom-1.0.0-darwin-arm64.zip` | `LexLoom.app` |
 
 К каждому архиву приложен файл `.sha256`. Для Linux нужна графическая среда, ориентир — Ubuntu 22.04 и новее. Поддержка Linux и macOS предварительная. Коммерческой подписи нет. У приложения для macOS локальная подпись ad-hoc, нотарификацию Apple оно не проходило.
 
@@ -97,7 +97,7 @@
 <details>
 <summary>Новое в 1.0.0</summary>
 
-- **CK3 Localization Manager теперь называется LexLoom.** Откройте библиотеку модов, чтобы найти русификаторы в Мастерской Steam и посмотреть, каких строк не хватает.
+- Откройте библиотеку модов, чтобы найти русификаторы в Мастерской Steam и посмотреть, каких строк не хватает.
 - **Перевод коллекции.** Выберите моды в библиотеке и переведите недостающие строки. Для этого достаточно распаковать приложение. Если хотите поручить поиск переводов Codex через MCP, дополнительно понадобятся исходники LexLoom и Python 3.12.
 - **Проверка перед записью.** Откройте черновик, выберите нужные переводы и примените их. Запись в игру выполняется отдельно.
 

@@ -26,7 +26,7 @@ tests/fixtures/real/
 .vscode/
 .DS_Store
 Thumbs.db
-!CK3LocalizationManager.spec
+!LexLoom.spec
 
 # Maintainer materials are kept locally, not in the public product tree.
 /tests/
@@ -45,7 +45,7 @@ Thumbs.db
 /docs/README.en.md
 /docs/images/community-cover.svg
 /.github/validate_community_db.py
-!/.github/CK3LocalizationManager.spec
+!/.github/LexLoom.spec
 
 # Terminology datasets are distributed through Workshop only.
 /ck3loc/data/

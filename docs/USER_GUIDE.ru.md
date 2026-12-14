@@ -1,6 +1,6 @@
 # LexLoom — Paradox Localization Manager — руководство пользователя
 
-LexLoom — менеджер локализации модов для игр Paradox. Текущая версия 0.3.1 выпущена под названием **CK3 Localization Manager** и поддерживает Crusader Kings III.
+LexLoom — менеджер локализации модов для игр Paradox.
 
 [English](https://github.com/rqkeqq-ui/LexLoom/blob/main/docs/USER_GUIDE.en.md) · [Скачать](https://github.com/rqkeqq-ui/LexLoom/releases/latest) · [Community Database](https://steamcommunity.com/sharedfiles/filedetails/?id=3799038632)
 
@@ -37,17 +37,15 @@ LexLoom — менеджер локализации модов для игр Par
 
 Для перевода CK3 через подключённый MCP можно попросить Codex выполнить `collection_report`, затем `translation_preview` с ID нужных модов, `provider=external_llm`, `group=remaining` и `use_memory=false`. Получить тексты через `plan_rows`, перевести и вернуть через `agent_submit` порциями до 100 строк в порядке плана, сохранив ID, ключи и игровые коды. План действует 24 часа. Разрешайте доступ только к тем текстам, которые готовы передать клиенту. В LexLoom откройте «MCP → Входящие MCP → Проверить переводы → Создать черновики». Затем выберите строки и примените их. Запись в игру выполняется отдельно.
 
-## Справка по выпущенной версии 0.3.1
-
 ## Установка и первый запуск
 
 Скачайте архив своей системы из GitHub Releases и распакуйте **все файлы**. Приложение и служебные папки должны оставаться вместе. Python устанавливать не нужно.
 
 | Система | Архив | Что открыть |
 | --- | --- | --- |
-| Windows x64 | `windows-x86_64.zip` | `CK3LocalizationManager.exe` |
-| Linux x64 | `linux-x86_64.tar.gz` | `CK3LocalizationManager` |
-| macOS Apple Silicon | `darwin-arm64.zip` | `CK3LocalizationManager.app` |
+| Windows x64 | `LexLoom-1.0.0-windows-x86_64.zip` | `LexLoom.exe` |
+| Linux x64 | `LexLoom-1.0.0-linux-x86_64.tar.gz` | `LexLoom` |
+| macOS Apple Silicon | `LexLoom-1.0.0-darwin-arm64.zip` | `LexLoom.app` |
 
 На macOS приложение можно перенести в Applications. Linux нужен графический рабочий стол и системные графические библиотеки. Требования смотрите в описании релиза. Сборки пока без коммерческой подписи издателя; macOS не нотарифицирована. Для Intel Mac в этом выпуске нет отдельной сборки.
 

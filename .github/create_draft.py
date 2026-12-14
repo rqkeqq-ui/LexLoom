@@ -19,7 +19,7 @@ def main():
         raise SystemExit('Tag and built commit differ')
     assets = []
     for platform, suffix in [('windows-x86_64','zip'),('linux-x86_64','tar.gz'),('darwin-arm64','zip')]:
-        path = Path('release-assets') / f'CK3LocalizationManager-{__version__}-{platform}.{suffix}'
+        path = Path('release-assets') / f'LexLoom-{__version__}-{platform}.{suffix}'
         checksum = path.with_name(path.name+'.sha256')
         expected = hashlib.sha256(path.read_bytes()).hexdigest()
         if checksum.read_text(encoding='utf-8').strip() != f'{expected}  {path.name}':
