@@ -1,6 +1,30 @@
-# CK3 Localization Manager — User guide
+# LexLoom — Paradox Localization Manager — User guide
 
-[Русский](https://github.com/rqkeqq-ui/ck3translate/blob/main/docs/USER_GUIDE.ru.md) · [Download](https://github.com/rqkeqq-ui/ck3translate/releases/latest) · [Community Database](https://steamcommunity.com/sharedfiles/filedetails/?id=3799038632)
+LexLoom is being developed for Paradox games. The current 0.3.1 release is called **CK3 Localization Manager** and supports Crusader Kings III.
+
+[Русский](https://github.com/rqkeqq-ui/LexLoom/blob/main/docs/USER_GUIDE.ru.md) · [Download](https://github.com/rqkeqq-ui/LexLoom/releases/latest) · [Community Database](https://steamcommunity.com/sharedfiles/filedetails/?id=3799038632)
+
+## Steam Workshop from the Windows source build
+
+Open Settings and use the Steam sign-in button at the top right. Install SteamCMD from this dialog or select a signed copy. Enter the password and Steam Guard code only in LexLoom when prompted. Steam may remember the device.
+
+For CK3, apply your own translations to the project and open publication preparation on the mod card. The editor and preview both offer local package creation and direct Steam publication. New items default to private. Updates reuse the last locally saved visibility when available. Check the account, permissions, ID, cover, title, language and visibility before confirming.
+
+Open the translations hub and select your publications to view locally linked items and request Steam statistics. Updating visibility in LexLoom resends the package. Open the Steam page to change visibility alone or add required items. The original dependency checkbox controls the mod descriptor. The linked glossary is optional for players and must stay out of playsets.
+
+For MCP, inspect `publication_preview`, then use `workshop_request` with the original mod ID and, for updates, the existing `item`. Review the request under **MCP → Steam Workshop** in LexLoom. A pending request expires in 30 minutes. Use `workshop_status` with the returned `request_id` for the receipt or `workshop_cancel` to withdraw a pending request. Check Steam before retrying an unconfirmed upload. Never pass Steam credentials through MCP.
+
+## Running LexLoom from source
+
+On Windows open `run.bat`. Select a game and folders during setup. Use the top bar to switch games. The folders page saves a directory containing individual mod folders. A dash means the count is pending. **F5** rechecks files. **Ctrl+Shift+F** searches keys, source text and translations in mods already read.
+
+Double-click a mod, open the rows tab and select a line. **Ctrl+Enter** saves an edit in the database. Writing game files is a separate action. **Esc** takes you back. To undo, open the translation history from the bottom bar, select an operation, inspect changes and review the selection before confirming. Database undo leaves game files unchanged. Job results remain available after uninstalling a mod.
+
+The CK3 profile reads v4 and the recognized v5 schema in place. Other games have separate storage and currently support browsing and manual editing. Compatibility with specific game versions is still under review.
+
+Run `python -m ck3loc library --game ck3` for the library. The **MCP** page includes the local server configuration and a connection check. A connected client can read game texts, history, glossary entries and translation memory. Use a trusted client. The `--folder` option limits mod discovery only. Game history remains accessible.
+
+## Reference for the published 0.3.1 release
 
 ## Install and start
 
@@ -32,22 +56,26 @@ Click **Scan library**. If nothing appears, set the Steam installation folder in
 
 The library shows translation coverage and filters for missing or incomplete translations. Coverage is based on localization keys, not a judgment of translation quality. Double-click a mod to open its overview, strings, changes and diagnostics. Separate translation mods can supply text when they are installed and detected.
 
+## Quick translation in CK3
+
+Open a mod and choose **Quick translation**. Check the selection, matches and outgoing rows. The translation method shows the service and its category. For an LLM, select the model to edit it for this job. Use **Back** to return to the plan.
+
+**Translate** starts the job and applies the complete result to this project. Choose **Draft** to review results before applying them. If the job stops early, check the saved work in history. Writing to the game is a separate action. Stopping cannot recover quota or charges for requests already sent.
+
 ## Translate using a web chat
 
-1. Open a mod and choose **Export a job for an AI…**.
-2. Choose the scope and format (JSONL, XLIFF or CK3 YML). The app creates a ZIP archive and one `…_PROMPT.txt` file next to it. For a large job enable **Split into parts** and choose “into a number of archives” (lines split evenly, 5 suggested) “by lines per archive” (for example 250; the last archive is smaller) or “by text volume per archive” (for example 20,000 source characters). Text volume is the most accurate option: AI limits count text, and 250 short names differ from 250 long descriptions many times over. A line longer than the limit goes into its own archive. Archive count and sizes are shown before saving; the prompt stays a single file.
-3. Send the archive(s) and the prompt text to your chat service and ask for a ZIP with the same files back.
-4. Choose **Import translation from file…** and select all returned ZIPs at once (or drop them onto the mod card). Order and archive names do not matter; missing archives can be imported later — the app shows “Archives received: 2 of 5”.
-5. Review the preview and choose **Apply selected**.
-6. Choose **Write translation to the game** when you are satisfied with the result.
+1. Open a mod and click **Export task**. Choose JSONL, XLIFF or CK3 YML, then select which rows to include.
+2. Split by key count, number of archives or source characters. Press Enter to update the preview after typing a number. Check each part and review the instructions.
+3. Choose **Create ZIP** and select a folder. Send the archives and the accompanying `…_PROMPT.txt` to your chat service. When splitting by key count, you can also export individual files with their instructions.
+4. Import returned ZIPs or individual files into the mod. Check the preview and create a draft. Apply selected rows, then write to the game when ready.
 
 This workflow needs no API key. A chat provider may impose usage limits or charge for access.
 
 ## Translate using an API
 
-**No key, no payment:** the "Google Translate · free" translator works right after installation. It uses Google Translate's public web gateway (the one browser extensions use), not paid Google Cloud. Lines are sent one by one with a short pause. If Google temporarily limits frequent requests (HTTP 429), the job pauses and finished lines are kept; resume later from **Action history**. The gateway is unofficial, and Google may change or close it without notice. Game codes are protected with markers, and lines with damaged codes are not saved. These translations count as a Google service and can be removed with **Remove service translations…**.
+**Free translators.** Desktop requests group up to eight short rows by default. Turn grouping off for single rows. If a service changes their order or boundaries, LexLoom retries in smaller groups and the request count can increase. In advanced settings, grouping allows two concurrent requests for Bing Translator, Google Translate Web, Yandex Translate and Alibaba Translate. Direct Google Translate processes one request at a time. Service limits still apply. Wait before resuming a paused job.
 
-**Backup free translators:** "Bing Translator · free", "Google (web) · free", "Yandex Translate · free" and "Alibaba · free" use the web versions of these services (the translators library), also without a key. Use them when Google has temporarily limited requests from your IP address: continue the remaining lines with another translator. All free translators send one request at a time, because parallel requests to web versions get blocked, so **Parallel requests** is unavailable for them. Quality varies and needs proofreading; Yandex and Alibaba are noticeably weaker on CK3 texts. If a service does not answer or changes its site, the job pauses with finished lines kept. If a limit is in effect, wait (for Google it can last more than half an hour) or switch translators.
+Minimize a translation to continue using the library. Open the translations menu in the bottom right to see progress, stop a task or reopen its results. Keep LexLoom running.
 
 **With an API key:** select a provider in Settings and save its key. Supported integrations include Google Cloud Translation, DeepL, Yandex, Claude and OpenAI-compatible services. Keys use the operating system's keyring; translation providers have their own pricing and limits. The fields in **Extra settings for LLMs and Yandex** (Claude model, OpenAI-compatible URL and model, Yandex folder ID) apply to every translation.
 
@@ -57,7 +85,7 @@ This workflow needs no API key. A chat provider may impose usage limits or charg
 
 **ChatGPT subscription (preview):** choose "ChatGPT · subscription" and click **Sign in with ChatGPT** in the translation window or in Settings. Sign-in opens in your browser; the app never asks for your password. Pick a model from the list OpenAI returns for your account. Translation requires a paid ChatGPT plan: without one, sign-in still works but OpenAI does not allow plan usage. OpenAI currently refuses session renewal for all Sign in with ChatGPT apps, so after about an hour the app asks you to sign in again.
 
-Open a mod, choose **Translate: Google, Bing, AI…**, review the job and start it. Every option has a **?**: hover over it for a plain explanation. Progress is shown in the same window — "Translated N of M", and the **New translation** column fills in as answers arrive. When it finishes, lines get checkboxes: additions are checked, replacements of an existing translation are up to you (**Check all** checks them all). **Apply checked** makes them the active translation; **Detailed view…** opens a separate window with search and full texts. Then write to the game. Source text and relevant context are sent to the selected translator. Column widths in all tables can be changed with the mouse.
+Hover over a setting or its question mark for help. The selected translator receives source text and context when you start the job. The quick translation progress bar counts processed rows. Choose the draft option to review replacements before applying them.
 
 ## Review and write
 
@@ -85,7 +113,7 @@ Keep a backup of this data folder. API keys remain in the system keyring. Do not
 
 ## Need help?
 
-Report problems in [GitHub Issues](https://github.com/rqkeqq-ui/ck3translate/issues). Include your operating system, app version, what you tried and the error message. Never include API keys. If a folder cannot be detected, check the configured Steam path first.
+Report problems in [GitHub Issues](https://github.com/rqkeqq-ui/LexLoom/issues). Include your operating system, app version, what you tried and the error message. Never include API keys. If a folder cannot be detected, check the configured Steam path first.
 
 
 ## Local mods and custom folders (0.2.0)

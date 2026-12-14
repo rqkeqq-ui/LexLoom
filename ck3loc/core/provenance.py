@@ -6,6 +6,9 @@ from __future__ import annotations
 SERVICE_PROVIDERS = frozenset({'google', 'google_free', 'google_web_free', 'bing_free', 'yandex_free',
                                'alibaba_free', 'deepl', 'yandex'})
 LLM_PROVIDERS = frozenset({'openai', 'claude', 'chatgpt', 'external_llm'})
+REMOVAL_PROVIDERS = frozenset({
+    'google', 'google_free', 'google_web_free', 'deepl', 'yandex', 'yandex_free',
+})
 
 
 def origin_kind(provider: str) -> str:
@@ -16,10 +19,14 @@ def origin_kind(provider: str) -> str:
     return provider if provider in {'manual', 'vanilla', 'native', 'external_mod'} else 'unknown'
 
 
-def removable(unit: dict) -> bool:
+def replaceable_service(unit: dict) -> bool:
     return (unit.get('origin_kind') == 'service'
             and unit.get('provider') in SERVICE_PROVIDERS
-            and unit.get('status') == 'machine' and bool(unit.get('target_text')))
+            and unit.get('status') == 'machine' and bool((unit.get('target_text') or '').strip()))
+
+
+def removable(unit: dict) -> bool:
+    return unit.get('provider') in REMOVAL_PROVIDERS and replaceable_service(unit)
 
 
 def counts(units: dict, keys=None) -> dict[str, int]:
@@ -33,6 +40,6 @@ def counts(units: dict, keys=None) -> dict[str, int]:
             result[kind] = result.get(kind, 0) + 1
             if unit.get('status') in {'reviewed', 'approved'}:
                 result['reviewed'] = result.get('reviewed', 0) + 1
-            if removable(unit):
+            if replaceable_service(unit):
                 result['unreviewed_service'] = result.get('unreviewed_service', 0) + 1
     return result

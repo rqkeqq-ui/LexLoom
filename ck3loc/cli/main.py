@@ -294,78 +294,76 @@ def cmd_import(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_write(args: argparse.Namespace) -> int:
-    from ck3loc.core import db
-    from ck3loc.core.ops import load_project_context
-    from ck3loc.core.store import set_project_option
-    from ck3loc.core.writer import apply_write_plan, build_write_plan
+def _output_library(args: argparse.Namespace):
+    from dataclasses import replace
+    from ck3loc.app.library import Library
 
-    conn = db.connect()
-    ctx = load_project_context(conn, args.mod_id, args.source, args.target)
-    if ctx is None:
-        print(f"Мод {args.mod_id} не найден.")
-        return 1
-    if args.mode and args.mode != ctx.project["write_mode"]:
-        if args.dry_run:
+    library = Library.installed(args.game, steam_path=Path(args.steam) if args.steam else None)
+    return replace(library, source=args.source, target=args.target)
+
+
+def cmd_write(args: argparse.Namespace) -> int:
+    from ck3loc.app.tasks import project_context, write_plan
+    from ck3loc.core.writer import apply_write_plan
+
+    library = _output_library(args)
+    mod = next((m for m in library.iter_mods() if m.mod_id == args.mod_id), None)
+    if not mod:
+        raise ValueError(f"Мод {args.mod_id} не найден.")
+    with project_context(library, mod, commit=not args.dry_run, existing_only=True, output_only=True) as ctx:
+        if not ctx.project_id:
+            raise ValueError("Нет проекта для выбранной пары языков.")
+        if args.mode and args.mode != ctx.project["write_mode"]:
             ctx.project['write_mode'] = args.mode
-        else:
-            print('Change the write mode in the desktop application after reviewing owned files.')
-            return 1
-    plan = build_write_plan(ctx.scan, ctx.project, ctx.units, args.build)
-    from ck3loc.core.writer import prepare_write_plan
-    prepare_write_plan(conn, ctx.project_id, plan)
-    print(f"Режим записи: {plan.write_mode}, сборка: {plan.build_mode}")
-    print(f"Файлов будет записано: {len(plan.files)}, ключей: {plan.total_keys}")
-    for f in plan.files:
-        print(f"  {f.abs_path}  ({len(f.keys)} ключей)" if f.keys
-              else f"  {f.abs_path}")
-    if plan.skipped_keys:
-        print(f"Пропущено строк: {len(plan.skipped_keys)}")
-        for key, reason in plan.skipped_keys[:10]:
-            print(f"  {key}: {reason}")
-    if args.dry_run:
-        print("Пробный прогон — на диск ничего не записано.")
-        return 0
-    if plan.total_keys == 0 and not plan.delete_paths:
-        print("Записывать нечего.")
-        return 0
-    result = apply_write_plan(conn, ctx.project_id, plan, ctx.scan, ctx.units)
-    print(f"Записано файлов: {len(result.written)}"
-          + (f", резервных копий: {len(result.backups)}" if result.backups else ""))
-    if plan.write_mode == "patch_mod":
-        print("Не забудьте включить патч-мод в плейсете ПОСЛЕ оригинального мода.")
-    conn.close()
+        ctx.project['build_mode'] = args.build
+        plan = write_plan(ctx)
+        print(f"Режим записи: {plan.write_mode}, сборка: {plan.build_mode}")
+        print(f"Файлов будет записано: {len(plan.files)}, ключей: {plan.total_keys}")
+        for f in plan.files:
+            print(f"  {f.abs_path}  ({len(f.keys)} ключей)" if f.keys else f"  {f.abs_path}")
+        for path in plan.delete_paths:
+            print(f"  Удаление: {path}")
+        for key, reason in plan.skipped_keys:
+            print(f"  Пропуск {key}: {reason}")
+        if args.dry_run:
+            print("Пробный прогон — на диск ничего не записано.")
+            return 0
+        if plan.total_keys == 0 and not plan.delete_paths:
+            print("Записывать нечего.")
+            return 0
+        if args.mode:
+            ctx.conn.execute('UPDATE translation_projects SET write_mode=?,build_mode=? WHERE id=?',
+                             (args.mode, args.build, ctx.project_id))
+        result = apply_write_plan(ctx.conn, ctx.project_id, plan, ctx.scan, ctx.units)
+        print(f"Записано файлов: {len(result.written)}, резервных копий: {len(result.backups)}")
+        if plan.write_mode == "patch_mod":
+            print("Не забудьте включить патч-мод в плейсете ПОСЛЕ оригинального мода.")
     return 0
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    from ck3loc.core import db
-    from ck3loc.core.ops import load_project_context
-    from ck3loc.core.writer import apply_write_plan, build_write_plan, verify_outputs
+    from ck3loc.app.output_recovery import verify, restore_selected
 
-    conn = db.connect()
-    ctx = load_project_context(conn, args.mod_id, args.source, args.target)
-    if ctx is None:
-        print(f"Мод {args.mod_id} не найден.")
-        return 1
-    checks = verify_outputs(conn, ctx.project_id)
-    if not checks:
+    library = _output_library(args)
+    rows = verify(library, args.mod_id)['files']
+    if args.output_id:
+        rows = [r for r in rows if r['output_id'] in args.output_id]
+        if len(rows) != len(set(args.output_id)):
+            raise ValueError("Файл не принадлежит выбранному проекту.")
+    if not rows:
         print("Для этого мода приложение ещё ничего не записывало.")
         return 0
-    bad = [c for c in checks if c.state != "ok"]
-    for c in checks:
-        mark = {"ok": "✓", "missing": "✗ стёрт", "modified": "! изменён извне"}[c.state]
-        print(f"  {mark}  {c.path}")
+    labels = {"ok": "✓", "missing": "✗ стёрт", "modified": "! изменён извне"}
+    for row in rows:
+        print(f"  {labels[row['state']]}  [{row['output_id']}] {row['path']}")
+    bad = [row for row in rows if row['state'] != 'ok']
     if not bad:
         print("Все записанные файлы на месте и не изменены.")
-        return 0
-    if args.restore:
-        plan = build_write_plan(ctx.scan, ctx.project, ctx.units)
-        apply_write_plan(conn, ctx.project_id, plan, ctx.scan, ctx.units)
-        print(f"Восстановлено из базы: {len(plan.files)} файлов.")
-    else:
-        print("Запустите с --restore, чтобы восстановить из базы.")
-    conn.close()
+    elif args.restore:
+        restore_selected(library, args.mod_id, bad)
+        print(f"Восстановлено из сохранённых копий: {len(bad)}.")
+    elif any(r['recoverable'] for r in bad):
+        print("Для восстановления пропавшего файла укажите --restore --output-id ID.")
     return 0
 
 
@@ -496,10 +494,48 @@ def cmd_batch(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_library(args: argparse.Namespace) -> int:
+    import json
+    from ck3loc.app.library import Library
+    from ck3loc.app.queries import page
+    from ck3loc.core.db import data_dir
+
+    library = (Library.for_folder(args.game, args.folder, data_dir())
+               if args.folder else Library.installed(args.game, steam_path=args.steam))
+    if args.command == "mcp":
+        from ck3loc.mcp.stdio import serve
+        return serve(library, sys.stdin, sys.stdout, folder=args.folder, steam=args.steam,
+                     automation=args.automation)
+    if args.command == "operation":
+        from ck3loc.app.operations import execute
+        print(json.dumps(execute(library,args.name,json.loads(args.args)),ensure_ascii=False))
+        return 0
+    print(json.dumps(page(library, args.mod, args.offset, args.limit), ensure_ascii=False))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="ck3loc", description="CK3 Localization Manager")
+    from ck3loc.core.profiles import PROFILES
+
+    p = argparse.ArgumentParser(prog="ck3loc", description="LexLoom — Paradox Localization Manager")
     p.add_argument("--steam", help="путь к папке Steam (если не найдён сам)")
     sub = p.add_subparsers(dest="command", required=True)
+
+    for name in ("library", "mcp", "operation"):
+        reader = sub.add_parser(name, help="просмотр библиотеки без изменения проектов")
+        reader.add_argument("--game", choices=tuple(PROFILES), required=True)
+        reader.add_argument("--folder", type=Path, help="только эта папка локальных модов")
+        if name == "mcp":
+            reader.add_argument("--automation", type=Path, help="Локальное поручение для доверенного клиента")
+        if name == "operation":
+            from ck3loc.app.operations import CATALOG
+            reader.add_argument("name",choices=tuple(CATALOG))
+            reader.add_argument("--args",default="{}",help="параметры операции в JSON")
+        if name == "library":
+            reader.add_argument("--mod")
+            reader.add_argument("--offset", type=int, default=0)
+            reader.add_argument("--limit", type=int, default=100)
+        reader.set_defaults(func=cmd_library)
 
     ps = sub.add_parser("scan", help="сводка по всей библиотеке модов")
     ps.add_argument("--source", default="english", help="исходный язык")
@@ -545,6 +581,7 @@ def build_parser() -> argparse.ArgumentParser:
     pw = sub.add_parser("write", help="записать перевод (внутрь мода или патч-модом)")
     pw.add_argument("mod_id")
     pw.add_argument("--mode", choices=["in_mod", "patch_mod"])
+    pw.add_argument("--game", choices=tuple(PROFILES), default="ck3")
     pw.add_argument("--build", choices=["auto", "full", "delta"], default="auto")
     pw.add_argument("--dry-run", action="store_true", help="показать план без записи")
     _langs(pw)
@@ -553,6 +590,8 @@ def build_parser() -> argparse.ArgumentParser:
     pv = sub.add_parser("verify", help="проверить записанные файлы; --restore для восстановления")
     pv.add_argument("mod_id")
     pv.add_argument("--restore", action="store_true")
+    pv.add_argument("--game", choices=tuple(PROFILES), default="ck3")
+    pv.add_argument("--output-id", action="append", help="номер файла из результата verify")
     _langs(pv)
     pv.set_defaults(func=cmd_verify)
 

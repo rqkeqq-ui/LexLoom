@@ -18,6 +18,8 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
+from .descriptor import descriptor_path
+
 DEFAULT_MIN_RATIO = 0.25
 DEFAULT_MIN_KEYS = 30
 
@@ -32,7 +34,7 @@ _QUOTED_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 def read_dependencies(mod_dir: Path) -> list[str]:
     """Имена модов из блока dependencies={...} в descriptor.mod."""
-    p = Path(mod_dir) / "descriptor.mod"
+    p = descriptor_path(mod_dir)
     if not p.exists():
         return []
     try:

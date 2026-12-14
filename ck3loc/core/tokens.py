@@ -19,6 +19,7 @@ MARK_OPEN = "⟦"   # ⟦
 MARK_CLOSE = "⟧"  # ⟧
 
 _MARK_RE = re.compile(rf"{MARK_OPEN}T(\d+){MARK_CLOSE}")
+_CODE_START = re.compile(r"[$\[@#\\]")
 _ICON_RE = re.compile(r"@[A-Za-z0-9_.\-]+!")
 _FMT_OPEN_RE = re.compile(r"#[A-Za-z][A-Za-z0-9_;:]*")
 
@@ -31,23 +32,22 @@ class Token:
 
 def tokenize(value: str) -> list[Token]:
     tokens: list[Token] = []
-    buf: list[str] = []
-    i = 0
+    start = i = 0
     n = len(value)
 
     def flush():
-        if buf:
-            tokens.append(Token("text", "".join(buf)))
-            buf.clear()
+        if start < i:
+            tokens.append(Token("text", value[start:i]))
 
-    while i < n:
+    while match := _CODE_START.search(value,i):
+        i = match.start()
         ch = value[i]
         if ch == "$":
             j = value.find("$", i + 1)
             if j != -1:
                 flush()
                 tokens.append(Token("dollar", value[i : j + 1]))
-                i = j + 1
+                start = i = j + 1
                 continue
         elif ch == "[":
             depth = 0
@@ -63,34 +63,34 @@ def tokenize(value: str) -> list[Token]:
             if j < n and depth == 0:
                 flush()
                 tokens.append(Token("bracket", value[i : j + 1]))
-                i = j + 1
+                start = i = j + 1
                 continue
         elif ch == "@":
             m = _ICON_RE.match(value, i)
             if m:
                 flush()
                 tokens.append(Token("icon", m.group(0)))
-                i = m.end()
+                start = i = m.end()
                 continue
         elif ch == "#":
             if value.startswith("#!", i):
                 flush()
                 tokens.append(Token("fmt_close", "#!"))
-                i += 2
+                start = i = i + 2
                 continue
             m = _FMT_OPEN_RE.match(value, i)
             if m:
                 flush()
                 tokens.append(Token("fmt_open", m.group(0)))
-                i = m.end()
+                start = i = m.end()
                 continue
         elif ch == "\\" and i + 1 < n and value[i + 1] == "n":
             flush()
             tokens.append(Token("newline", "\\n"))
-            i += 2
+            start = i = i + 2
             continue
-        buf.append(ch)
         i += 1
+    i = n
     flush()
     return tokens
 
@@ -186,6 +186,7 @@ def code_signature(value: str) -> dict[str, list[str]]:
         "dollar": [], "bracket": [], "icon": [], "newline": [],
     }
     fmt_balance = 0
+    unmatched_closes = 0
     fmt_opens: list[str] = []
     for t in tokenize(value):
         if t.kind in ("dollar", "bracket", "icon", "newline"):
@@ -194,9 +195,13 @@ def code_signature(value: str) -> dict[str, list[str]]:
             fmt_balance += 1
             fmt_opens.append(t.text)
         elif t.kind == "fmt_close":
-            fmt_balance -= 1
+            if fmt_balance:
+                fmt_balance -= 1
+            else:
+                unmatched_closes += 1
     sig["fmt_opens"] = sorted(fmt_opens)
-    sig["fmt_balance"] = [str(fmt_balance)]
+    # A closing tag before the first opening tag cannot cancel a later opening.
+    sig["fmt_balance"] = [str(fmt_balance), str(unmatched_closes)]
     return sig
 
 
@@ -204,6 +209,10 @@ def validate_translation(source: str, target: str) -> list[str]:
     """Проверки после перевода (раздел 11 спецификации)."""
     # Артикль названия титула («The ») в языках без артиклей ваниль CK3 заменяет
     # одной ссылкой: $articleblank_blank$ или $POSSESSIVE_SPECIAL$.
+    if source == target:
+        return []
+    if not (_CODE_START.search(source) or _CODE_START.search(target)):
+        return _break_errors(source,target)
     if source.strip().lower() in {"the", "a", "an"} and re.fullmatch(r"\$\w+\$", target.strip()):
         return []
     errors: list[str] = []
@@ -221,13 +230,18 @@ def validate_translation(source: str, target: str) -> list[str]:
                 f"набор {label} не совпадает: "
                 f"{sorted(ssig[kind])} → {sorted(tsig[kind])}"
             )
-    if tsig["fmt_balance"] != ["0"] and ssig["fmt_balance"] == ["0"]:
+    if tsig["fmt_balance"] != ["0", "0"] and ssig["fmt_balance"] == ["0", "0"]:
         errors.append("форматирующие теги #…#! не сбалансированы")
-    if ssig["fmt_balance"] == ["0"] and ssig["fmt_opens"] != tsig["fmt_opens"]:
+    if ssig["fmt_balance"] == ["0", "0"] and ssig["fmt_opens"] != tsig["fmt_opens"]:
         errors.append(
             f"набор тегов форматирования изменён: "
             f"{ssig['fmt_opens']} → {tsig['fmt_opens']}"
         )
+    return errors + _break_errors(source,target)
+
+
+def _break_errors(source: str, target: str) -> list[str]:
+    errors = []
     # настоящий перенос строки допустим только там, где он есть в источнике
     # (некоторые моды пишут длинные описания в несколько строк)
     source_has_break = "\n" in source or "\r" in source

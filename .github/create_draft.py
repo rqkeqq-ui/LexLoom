@@ -26,7 +26,7 @@ def main():
             raise SystemExit(f'Checksum mismatch: {path}')
         assets.extend([str(path),str(checksum)])
     subprocess.run(['gh','release','create',tag,*assets,'--verify-tag','--draft','--title',
-                    f'CK3 Localization Manager {tag}','--notes-file','.github/release-notes.md'],check=True)
+                    f'LexLoom {tag}','--notes-file','.github/release-notes.md'],check=True)
 
 
 if __name__ == '__main__':

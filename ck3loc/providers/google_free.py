@@ -2,7 +2,7 @@
 
 Тот же шлюз используют браузерные расширения (client=gtx). Он неофициальный:
 Google может ограничить частые запросы (HTTP 429) или изменить ответ, поэтому
-строки идут по одной с паузой, а при ограничении задание ставится на паузу —
+между запросами действует пауза, а при ограничении задание приостанавливается —
 готовые строки сохраняются, продолжить можно позже.
 """
 
@@ -13,6 +13,7 @@ import threading
 import time
 
 from ck3loc.core import net
+from . import web_pack
 
 from .base import ProviderError, ProviderInfo, ProviderPaused, TranslationProvider, lang_code
 
@@ -54,15 +55,18 @@ def parse_response(payload) -> str:
 
 class GoogleFreeProvider(TranslationProvider):
     info = ProviderInfo("google_free", "Google Translate · бесплатно", needs_key=False, wave=1)
-    # По строке на пачку: шлюз переводит по одной строке, а окно показывает ход после каждой.
+    # По умолчанию по одной строке, объединение коротких строк включается на одно задание.
     batch_size = 1
     delay = 0.35       # пауза между запросами — и между пачками, чтобы не получить бан по IP
     retries = 4
+    cooldown = None
     # Параллельные запросы к публичному шлюзу живьём дают бан по IP (302 на google.com/sorry).
     max_workers = 1
 
     def __init__(self, api_key: str = "", **options):
         super().__init__(api_key, **options)
+        if options.get('web_pack'):
+            self.batch_size = web_pack.MAX_ROWS
         self._client = None
         self._client_lock = threading.Lock()
         self._last_request: float | None = None
@@ -76,6 +80,8 @@ class GoogleFreeProvider(TranslationProvider):
 
     def translate_batch(self, texts, source_lang, target_lang,
                         glossary=None, context_types=None):
+        if self.options.get('web_pack') and len(texts)>1:
+            return web_pack.translate(texts,lambda data:self.translate_batch([data],source_lang,target_lang)[0])
         source, target = lang_code(source_lang), lang_code(target_lang)
         result = []
         for text in texts:
@@ -96,6 +102,8 @@ class GoogleFreeProvider(TranslationProvider):
         import httpx
 
         for attempt in range(self.retries):
+            if self.cooldown:
+                self.cooldown.wait(attempt)
             try:
                 resp = self._http().post(_URL, params={"client": "gtx", "sl": source, "tl": target, "dt": "t"},
                                          data={"q": text})
@@ -104,6 +112,10 @@ class GoogleFreeProvider(TranslationProvider):
             if resp.status_code in (301, 302, 303) and '/sorry' in resp.headers.get('location', ''):
                 # Проверка «необычный трафик»: повторы только продлевают блокировку.
                 raise ProviderPaused(LIMITED)
+            if self.cooldown and resp.status_code in _RETRY_STATUSES:
+                self.cooldown.defer(resp.headers.get('retry-after'),attempt)
+                if attempt + 1 < self.retries:
+                    continue
             if resp.status_code in _RETRY_STATUSES and attempt + 1 < self.retries:
                 time.sleep(2 * 2 ** attempt)
                 continue

@@ -132,27 +132,43 @@ def read_workshop_acf(
     result: dict[str, AcfEntry] = {}
     for lib in steam_libraries(root):
         acf = lib / "steamapps" / "workshop" / f"appworkshop_{app_id}.acf"
-        if not acf.exists():
-            continue
-        try:
-            text = acf.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        section = text
-        m = re.search(r'"WorkshopItemsInstalled"\s*\{', text)
-        if m:
-            section = text[m.end() :]
-        for bm in re.finditer(
-            r'"(\d+)"\s*\{([^{}]*)\}', section, flags=re.DOTALL
-        ):
-            item_id, body = bm.group(1), bm.group(2)
-            entry = result.setdefault(item_id, AcfEntry(item_id=item_id))
-            for km in _KV_RE.finditer(body):
-                k, v = km.group(1).lower(), km.group(2)
-                if k == "size":
-                    entry.size = v
-                elif k == "timeupdated":
-                    entry.time_updated = v
-                elif k == "manifest":
-                    entry.manifest = v
+        result.update(read_installed_items(acf))
+    return result
+
+
+def read_installed_items(acf: Path) -> dict[str, AcfEntry]:
+    """Read the manifest of this library only, without global Steam discovery."""
+    try:
+        text = acf.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    result: dict[str, AcfEntry] = {}
+    start = re.search(r'"WorkshopItemsInstalled"\s*\{', text)
+    if not start:
+        return {}
+    # WorkshopItemDetails may describe a newer version still awaiting download.
+    depth = 1
+    for part in re.compile(r'"(?:[^"\\]|\\.)*"|[{}]').finditer(text, start.end()):
+        if part[0] == '{':
+            depth += 1
+        elif part[0] == '}':
+            depth -= 1
+            if not depth:
+                section = text[start.end():part.start()]
+                break
+    else:
+        return {}
+    for bm in re.finditer(
+        r'"(\d+)"\s*\{([^{}]*)\}', section, flags=re.DOTALL
+    ):
+        item_id, body = bm.group(1), bm.group(2)
+        entry = result.setdefault(item_id, AcfEntry(item_id=item_id))
+        for km in _KV_RE.finditer(body):
+            k, v = km.group(1).lower(), km.group(2)
+            if k == "size":
+                entry.size = v
+            elif k == "timeupdated":
+                entry.time_updated = v
+            elif k == "manifest":
+                entry.manifest = v
     return result

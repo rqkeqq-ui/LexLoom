@@ -13,15 +13,24 @@ from .tokens import validate_translation
 
 
 class CancellationToken:
-    def __init__(self):
+    def __init__(self, stop_requested=None):
         self._event = threading.Event()
+        self._stop_requested = stop_requested
 
     def cancel(self) -> None:
         self._event.set()
 
     @property
     def cancelled(self) -> bool:
+        if not self._event.is_set() and self._stop_requested and self._stop_requested():
+            self.cancel()
         return self._event.is_set()
+
+
+def protected_unit(unit) -> bool:
+    data = dict(unit) if unit is not None else {}
+    return (data.get('status') in ('approved','reviewed','manual')
+            or data.get('provider') == 'manual' or data.get('origin_kind') == 'manual')
 
 
 def encode(value) -> str:
@@ -38,16 +47,22 @@ def unit_value(unit) -> str:
 
 def create_job(ctx, rows: list[dict], provider: str = '', model: str = '',
                options: dict | None = None) -> str:
+    with ctx.conn:
+        return insert_job(ctx, rows, provider, model, options)
+
+
+def insert_job(ctx, rows: list[dict], provider: str = '', model: str = '',
+               options: dict | None = None) -> str:
+    """Insert a draft as part of the caller's transaction."""
     job_id = uuid.uuid4().hex
     units = get_units(ctx.conn, ctx.project_id)
-    with ctx.conn:
-        ctx.conn.execute('INSERT INTO translation_jobs VALUES (?,?,?,?,?,?,?)',
-                         (job_id, ctx.project_id, 'draft', provider, model,
-                          encode(options or {}), _now()))
-        ctx.conn.executemany('''INSERT INTO job_results
-            (job_id,key,source_text,baseline) VALUES (?,?,?,?)''',
-            [(job_id, r['key'], r['source'], unit_value(units.get(r['key'])))
-             for r in rows])
+    ctx.conn.execute('INSERT INTO translation_jobs VALUES (?,?,?,?,?,?,?)',
+                     (job_id, ctx.project_id, 'draft', provider, model,
+                      encode(options or {}), _now()))
+    ctx.conn.executemany('''INSERT INTO job_results
+        (job_id,key,source_text,baseline) VALUES (?,?,?,?)''',
+        [(job_id, r['key'], r['source'], unit_value(units.get(r['key'])))
+         for r in rows])
     return job_id
 
 
@@ -82,11 +97,12 @@ def preview_job(ctx, job_id: str) -> list[ChangePreview]:
         raise ValueError('Job belongs to another project')
     units = get_units(ctx.conn, ctx.project_id)
     current = {r.key: r.target_text or r.native_target or '' for r in ctx.rows}
+    sources = ctx.source_values
     out = []
     for row in ctx.conn.execute('SELECT * FROM job_results WHERE job_id=? ORDER BY key', (job_id,)):
         before = current.get(row['key'], '')
         reason = ''
-        if ctx.source_values.get(row['key']) != row['source_text']:
+        if sources.get(row['key']) != row['source_text']:
             reason = 'Source changed or mod is unavailable'
         elif before == row['target_text']:
             pass
@@ -110,10 +126,10 @@ class ActionResult:
     conflicts: list[tuple[str, str]] = field(default_factory=list)
 
 
-def apply_job(ctx, job_id: str, keys: set[str] | None = None) -> ActionResult:
+def apply_job(ctx, job_id: str, keys: set[str] | None = None, *, action_id: str = '') -> ActionResult:
     preview = preview_job(ctx, job_id)
     selected = {r.key for r in preview if r.change == 'add'} if keys is None else set(keys)
-    result = ActionResult(uuid.uuid4().hex)
+    result = ActionResult(action_id or uuid.uuid4().hex)
     with ctx.conn:
         ctx.conn.execute('INSERT INTO translation_actions VALUES (?,?,?,?,0)',
                          (result.action_id, ctx.project_id, 'apply', _now()))
@@ -165,10 +181,14 @@ def preview_undo(conn, action_id: str) -> list[ChangePreview]:
 
 
 def undo_action(conn, action_id: str, keys: set[str] | None = None) -> ActionResult:
-    preview = preview_undo(conn, action_id)
-    action = conn.execute('SELECT * FROM translation_actions WHERE id=?', (action_id,)).fetchone()
     result = ActionResult(action_id)
     with conn:
+        if not conn.in_transaction:
+            conn.execute('BEGIN IMMEDIATE')
+        preview = preview_undo(conn, action_id)
+        action = conn.execute('SELECT * FROM translation_actions WHERE id=?', (action_id,)).fetchone()
+        units = get_units(conn, action['project_id'])
+        allowed = {r[1] for r in conn.execute('PRAGMA table_info(translation_units)')}
         for row in preview:
             if keys is not None and row.key not in keys:
                 continue
@@ -178,9 +198,19 @@ def undo_action(conn, action_id: str, keys: set[str] | None = None) -> ActionRes
             entry = conn.execute('SELECT * FROM action_rows WHERE action_id=? AND key=?',
                                  (action_id, row.key)).fetchone()
             before = json.loads(entry['before_json'])
-            conn.execute('DELETE FROM translation_units WHERE project_id=? AND key=?',
-                         (action['project_id'], row.key))
             if before:
+                if (before.get('project_id') != action['project_id'] or before.get('key') != row.key
+                        or before.keys() - allowed):
+                    raise ValueError('Invalid undo snapshot')
+            if not before:
+                conn.execute('DELETE FROM translation_units WHERE project_id=? AND key=?',
+                             (action['project_id'], row.key))
+            elif row.key in units:
+                values = {k:v for k,v in before.items() if k not in ('project_id','key','target_hash_written')}
+                fields = ','.join(f'{k}=?' for k in values)
+                conn.execute(f'UPDATE translation_units SET {fields} WHERE project_id=? AND key=?',
+                             (*values.values(),action['project_id'],row.key))
+            else:
                 columns = list(before)
                 conn.execute(f"INSERT INTO translation_units ({','.join(columns)}) VALUES ({','.join('?' for _ in columns)})",
                              list(before.values()))
@@ -209,32 +239,41 @@ def discard_job(conn, job_id: str) -> None:
 
 
 def preview_service_removal(ctx) -> list[ChangePreview]:
+    source = ctx.source_values
     return [ChangePreview(k, u['source_text'], u['target_text'], '', 'remove')
             for k, raw in get_units(ctx.conn, ctx.project_id).items()
-            if removable(u := dict(raw)) and k in ctx.source_values]
+            if removable(u := dict(raw)) and k in source]
 
 
-def remove_service_translations(ctx, selection: dict[str, str], *, update_game_files: bool = False) -> ActionResult:
+def remove_service_translations(ctx, selection: dict[str, str], *, update_game_files: bool = False,
+                                commit: bool = True) -> ActionResult:
     """Selection maps keys to the exact unit baseline shown in the preview."""
-    from .writer import apply_write_plan, build_write_plan, prepare_write_plan
+    from . import service_removal
+    if not commit and (update_game_files or not ctx.conn.in_transaction):
+        raise ValueError('Deferred commit requires a database-only transaction')
     result = ActionResult(uuid.uuid4().hex)
     units = get_units(ctx.conn, ctx.project_id)
     chosen = {}
+    source = ctx.source_values
     for key, baseline in selection.items():
         raw = units.get(key)
-        if raw is None or unit_value(raw) != baseline or not removable(dict(raw)):
+        if key not in source or raw is None or unit_value(raw) != baseline or not removable(dict(raw)):
             result.conflicts.append((key, 'Translation changed or is protected'))
         else:
             chosen[key] = dict(raw)
+    if not chosen:
+        return result
     # Prepare file changes before mutating the database; writer rolls back disk on failure.
-    plan = None
-    if update_game_files:
-        plan = build_write_plan(ctx.scan, ctx.project, {k: v for k, v in units.items() if k not in chosen})
-        prepare_write_plan(ctx.conn, ctx.project_id, plan)
+    changes = service_removal.plan_removal(ctx, chosen) if update_game_files else []
     ctx.conn.execute('SAVEPOINT remove_service')
     try:
         ctx.conn.execute('INSERT INTO translation_actions VALUES (?,?,?,?,0)',
                          (result.action_id, ctx.project_id, 'remove_service', _now()))
+        # A second client could edit a translation during file planning.
+        # Validate once more after acquiring SQLite's write lock.
+        locked = get_units(ctx.conn, ctx.project_id)
+        if any(unit_value(locked.get(key)) != selection[key] for key in chosen):
+            raise ValueError('Selection conflict: translations changed during removal')
         for key, unit in chosen.items():
             suppressed = [r[0] for r in ctx.conn.execute('SELECT memory_id FROM memory_suppressions WHERE project_id=? AND key=?',
                                                        (ctx.project_id, key))]
@@ -248,13 +287,18 @@ def remove_service_translations(ctx, selection: dict[str, str], *, update_game_f
                  ctx.project['source_lang'], ctx.project['target_lang']))
             ctx.conn.execute('DELETE FROM translation_units WHERE project_id=? AND key=?', (ctx.project_id, key))
             result.changed.append(key)
-        if plan is not None and chosen:
-            apply_write_plan(ctx.conn, ctx.project_id, plan, ctx.scan, units, commit=False)
-        ctx.conn.execute('RELEASE remove_service')
-        ctx.conn.commit()
+        if changes:
+            service_removal.apply_files(ctx, result.action_id, changes)
+        elif commit:
+            ctx.conn.commit()
+        else:
+            ctx.conn.execute('RELEASE remove_service')
     except Exception:
-        ctx.conn.execute('ROLLBACK TO remove_service')
-        ctx.conn.execute('RELEASE remove_service')
+        if commit:
+            ctx.conn.rollback()
+        else:
+            ctx.conn.execute('ROLLBACK TO remove_service')
+            ctx.conn.execute('RELEASE remove_service')
         raise
     return result
 

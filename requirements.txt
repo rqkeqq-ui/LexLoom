@@ -5,3 +5,5 @@ watchdog>=4
 PyJWT[crypto]>=2.9
 filelock>=3.16
 translators>=6.0.4
+aiosteampy==1.0.0b16
+qrcode==8.2

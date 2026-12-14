@@ -7,8 +7,84 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Iterable
+from functools import lru_cache
+import re
 
 from .scanner import semantic_hash
+from .tokens import tokenize
+
+
+def prose(value: str) -> str:
+    if not any(ch in value for ch in "$[@#\\"):
+        return " ".join(value.split())
+    return _short_prose(value) if len(value)<=2048 else _token_prose(value)
+
+
+def _token_prose(value: str) -> str:
+    return " ".join(" ".join(t.text for t in tokenize(value) if t.kind == "text").split())
+
+
+_short_prose = lru_cache(maxsize=2048)(_token_prose)
+
+
+_SENTINEL = re.compile(r'(?:x{3,}|[·•]\s*[IVXLCDM]+)')
+_NAMES = re.compile(r'(?:^|[_/])(?:names|dynasty|dynn|dynnpat|character_template_name)(?:_|$)')
+_INTERFACE = re.compile(r'(?:^|[_/])(?:gui|ui|window|events?|modifiers?|actions?|decisions?|game_rules|rules?|setting|confirm|button|label|tooltip|desc|title|tt)(?:_|$)|\.\d+\.(?:t|desc|[a-z])$')
+_SHORT_COMMANDS = frozenset('yes no on off disabled enabled disable enable accept decline cancel confirm close continue back next save load reset'.split())
+
+
+def technical(source: str) -> bool:
+    plain = prose(source)
+    return not any(ch.isalpha() for ch in plain) or bool(_SENTINEL.fullmatch(plain))
+
+
+def copied_catalog(pairs: Iterable[tuple[str, str | None]]) -> bool:
+    """Only override ambiguous labels in a demonstrably copied language table."""
+    examples = set()
+    count = 0
+    for source, target in pairs:
+        if not target:
+            continue
+        if source != target and prose(source) != prose(target):
+            return False
+        if not technical(source):
+            count += 1
+            if len(examples) < 3 and placeholder(source, target):
+                examples.add(prose(source))
+    return count >= 10 and len(examples) >= 3
+
+
+def placeholder(source: str, target: str, *, catalog: bool = False,
+                key: str = '', file: str = '', english_to_russian: bool = False,
+                game: str = '') -> bool:
+    """Conservative local heuristic. Keep short labels, names and acronyms."""
+    plain = prose(source)
+    if not plain or plain.casefold() != prose(target).casefold():
+        return False
+    if catalog:
+        return any(ch.isalpha() for ch in plain)
+    if english_to_russian and re.search('[a-zA-Z]', plain):
+        context = (file + '/' + key).casefold()
+        if (_NAMES.search(file.casefold()) or key.casefold().startswith(('dynn_', 'dynnpat_'))
+                or key.casefold().endswith('_character_template_name')) and not _INTERFACE.search(key.casefold()):
+            return False
+        if plain.casefold() in _SHORT_COMMANDS:
+            return True
+        if re.fullmatch('[A-Z0-9]{2,6}',plain):
+            return False
+        if game == 'ck3' and ' ' in plain and re.search('[a-z]', plain):
+            label = key.casefold()
+            if (label.endswith(('_interaction', '_interaction_name'))
+                    or label.startswith('game_concept_')
+                    or (label.startswith('tradition_') and label.endswith('_name'))
+                    or (label.startswith('nick_') and plain.casefold().startswith('the '))):
+                return True
+        if (_INTERFACE.search(context) or re.match(r'^(?:open|close|review|activate|turn off|turn on|sell|buy) ',plain.casefold())) and re.search('[a-z]',plain):
+            return True
+    words = re.findall(r"[^\W\d_]+", plain)
+    return (len(words) >= 2 and sum(map(len, words)) >= 8
+            and any(w.islower() for w in words[1:]))
 
 # Итоговые статусы отображения
 MISSING = "missing"            # не переведено
@@ -46,6 +122,7 @@ def compute_row_state(
     native_target_value: str | None = None,
     written_target_value: str | None = None,
     external: bool = False,
+    catalog: bool = False,
 ) -> RowState:
     """Статус одной строки.
 
@@ -68,11 +145,10 @@ def compute_row_state(
             baseline_source=baseline,
             target_text=unit_target,
             native_target=native_target_value,
-            same_as_source=(
-                source_value is not None
-                and unit_target is not None
-                and source_value.strip() == unit_target.strip()
-            ),
+            same_as_source=bool(source_value and (
+                source_value.strip() == unit_target.strip() if unit_target else
+                native_target_value and placeholder(source_value, native_target_value, catalog=catalog)
+            )),
         )
 
     # --- источника больше нет ---
@@ -85,7 +161,7 @@ def compute_row_state(
 
     # --- источник есть, нашего перевода нет ---
     if not unit_target:
-        if native_target_value is not None:
+        if native_target_value and native_target_value.strip() and not placeholder(source_value, native_target_value, catalog=catalog):
             return _state(NATIVE)
         if external:
             # строку уже перевёл отдельный мод-русификатор
@@ -126,6 +202,7 @@ def project_rows(
     written = written_target_keys or {}
     external = external_keys or set()
     all_keys = sorted(set(source_keys) | set(units) | set(native))
+    catalog = copied_catalog((text, native.get(k)) for k, text in source_keys.items())
     out = []
     for key in all_keys:
         out.append(
@@ -136,6 +213,7 @@ def project_rows(
                 native.get(key),
                 written.get(key),
                 external=key in external,
+                catalog=catalog,
             )
         )
     return [r for r in out if r.status != ABSENT]

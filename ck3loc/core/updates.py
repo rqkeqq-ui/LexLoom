@@ -6,8 +6,8 @@ import re
 from dataclasses import dataclass
 from urllib.request import Request, urlopen
 
-REPOSITORY = "https://github.com/rqkeqq-ui/ck3translate"
-API_URL = "https://api.github.com/repos/rqkeqq-ui/ck3translate/releases/latest"
+REPOSITORY = "https://github.com/rqkeqq-ui/LexLoom"
+API_URL = "https://api.github.com/repos/rqkeqq-ui/LexLoom/releases/latest"
 
 
 def version_tuple(value: str) -> tuple[int, int, int]:

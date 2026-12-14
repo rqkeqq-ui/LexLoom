@@ -86,6 +86,10 @@ class CommunityPrompt(QDialog):
 def show_community_prompt(parent=None) -> None:
     if not settings.get("community_db_prompt_enabled") or not workshop_page_url():
         return
+    if hasattr(parent, 'bridge'):
+        if parent.bridge.state['game']=='ck3':
+            parent.bridge._submit('communityOffer', '', database_status)
+        return
     if database_status().state in ("ready", "disabled"):
         return
     CommunityPrompt(parent).exec()

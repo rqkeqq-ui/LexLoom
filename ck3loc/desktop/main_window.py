@@ -30,7 +30,7 @@ from ck3loc.desktop.settings_page import SettingsPage
 from ck3loc.desktop.theme import make_app_icon, palette, stylesheet
 from ck3loc.desktop.workers import ScanWorker
 
-APP_TITLE = "CK3 Localization Manager"
+APP_TITLE = "LexLoom — Paradox Localization Manager"
 NAV = [
     ("Библиотека", "library"),
     ("Глоссарий", "glossary"),
@@ -164,10 +164,10 @@ class MainWindow(QMainWindow):
         v.setContentsMargins(0, 18, 0, 14)
         v.setSpacing(2)
 
-        logo = QLabel("CK3 Localization")
+        logo = QLabel("LexLoom")
         logo.setObjectName("Logo")
         v.addWidget(logo)
-        sub = QLabel("менеджер переводов модов")
+        sub = QLabel("Crusader Kings III")
         sub.setObjectName("LogoSub")
         v.addWidget(sub)
 
@@ -181,6 +181,9 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(lambda _=False, k=key: self.go(k))
             self.nav_group.addButton(btn, i)
             v.addWidget(btn)
+        self.browse_games = QPushButton("Выбрать игру")
+        self.browse_games.clicked.connect(self._browse_games)
+        v.addWidget(self.browse_games)
         v.addStretch(1)
 
         self.hint = QLabel(
@@ -191,6 +194,15 @@ class MainWindow(QMainWindow):
         self.hint.setWordWrap(True)
         v.addWidget(self.hint)
         return bar
+
+    def _browse_games(self):
+        from ck3loc.desktop.browser import Browser
+
+        if not getattr(self, "browser", None) or not self.browser.isVisible():
+            self.browser = Browser()
+            self.browser.show()
+        self.browser.raise_()
+        self.browser.activateWindow()
 
     def go(self, key: str):
         index = {"library": 0, "glossary": 2, "settings": 3}[key]

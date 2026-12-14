@@ -5,6 +5,13 @@ import re
 from pathlib import Path
 
 
+def enabled_term_filter() -> str:
+    """Keep disabled Workshop data on disk but omit it from active glossary reads."""
+    from . import settings
+    return "" if settings.get("community_db_enabled") else (
+        " AND COALESCE(origin, '') NOT LIKE 'community:%'")
+
+
 def seed_glossary(conn) -> int:
     """Import terminology only from an installed, enabled Workshop database."""
     from . import settings
@@ -45,9 +52,10 @@ def load_glossary(
 ) -> list[tuple[str, str]]:
     """Глоссарий для перевода: глобальный + уровня мода (мод переопределяет)."""
     terms: dict[str, str] = {}
+    enabled = enabled_term_filter()
     for r in conn.execute(
         "SELECT source_term, target_term FROM glossary_terms "
-        "WHERE level='global' AND source_lang=? AND target_lang=? "
+        f"WHERE level='global' AND source_lang=? AND target_lang=?{enabled} "
         "AND mode != 'forbidden' ORDER BY CASE origin WHEN 'user' THEN 2 WHEN 'builtin' THEN 0 ELSE 1 END, id",
         (source_lang, target_lang),
     ):
@@ -55,7 +63,7 @@ def load_glossary(
     if mod_id:
         for r in conn.execute(
             "SELECT source_term, target_term FROM glossary_terms "
-            "WHERE level='mod' AND mod_id=? AND source_lang=? AND target_lang=? "
+            f"WHERE level='mod' AND mod_id=? AND source_lang=? AND target_lang=?{enabled} "
             "AND mode != 'forbidden' ORDER BY CASE origin WHEN 'user' THEN 2 WHEN 'builtin' THEN 0 ELSE 1 END, id",
             (mod_id, source_lang, target_lang),
         ):

@@ -2,6 +2,10 @@ name: Build releases
 on:
   workflow_dispatch:
     inputs:
+      package_only:
+        description: 'Package without launching the application'
+        type: boolean
+        default: false
       create_release:
         description: 'Create a draft only after direct release authorization'
         type: boolean
@@ -38,7 +42,7 @@ jobs:
       - name: Check tag matches app version
         if: startsWith(github.ref, 'refs/tags/')
         run: python -c "import os, ck3loc; assert os.environ['GITHUB_REF_NAME'] == 'v' + ck3loc.__version__"
-      - run: python .github/build_release.py
+      - run: python .github/build_release.py ${{ inputs.package_only && '--package-only' || '' }}
         id: package
       - uses: actions/upload-artifact@v4
         with:

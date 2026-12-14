@@ -9,10 +9,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 import sys
 import time
 import uuid
 from dataclasses import dataclass, field
+from collections.abc import Callable
 from pathlib import Path
 
 from .atomicio import write_atomic
@@ -52,6 +54,7 @@ class WritePlan:
     delete_paths: list[Path] = field(default_factory=list)
     baselines: dict[str, str | None] = field(default_factory=dict)
     path_mappings: dict[str, str] = field(default_factory=dict)
+    built_at: str = ''
 
     @property
     def total_keys(self) -> int:
@@ -67,12 +70,26 @@ def _mirror_name(rel_path: str, source_lang: str, target_lang: str) -> str:
     return Path(name).stem + f"_l_{target_lang}.yml"
 
 
+def _mirror_path(rel_path: str, source_lang: str, target_lang: str) -> Path:
+    """Keep content folders only. The caller supplies localization, replace and language."""
+    relative = Path(rel_path)
+    if relative.anchor or '..' in relative.parts:
+        raise ValueError('Недопустимый путь исходного файла локализации')
+    folders = relative.parent.parts
+    if folders and folders[0].casefold() == 'localization':
+        folders = folders[1:]
+    structural = {source_lang.casefold(), 'replace'}
+    nested = [part for part in folders if part.casefold() not in structural]
+    return Path(*nested) / ('zz_ck3loc_' + _mirror_name(rel_path, source_lang, target_lang))
+
+
 def build_write_plan(
     scan: ModScan,
     project: dict,
     units: dict,
     build_mode: str = "auto",
     has_external_provider: bool = False,
+    *, built_at: str = '',
 ) -> WritePlan:
     """Составить план записи. Ничего не пишет — только план и предпросмотр."""
     source_lang = project["source_lang"]
@@ -134,25 +151,15 @@ def build_write_plan(
         replace_dir = lang_dir  # в патч-моде всё в replace
 
     # группировка новых ключей по исходным файлам (зеркальные имена)
-    by_file: dict[str, list[tuple[str, str]]] = {}
+    by_file: dict[Path, list[tuple[str, str]]] = {}
     for key, value in sorted(new_keys.items()):
         occ = src_keys[key]
-        relative = Path(occ.rel_path)
-        fname = str(relative.parent / _mirror_name(occ.rel_path, source_lang, target_lang))
-        # Mirror nested paths inside the source language directory only.
-        parts = relative.parts
-        if source_lang in parts:
-            fname = str(Path(*parts[parts.index(source_lang) + 1:-1]) /
-                        _mirror_name(occ.rel_path, source_lang, target_lang))
-        by_file.setdefault(fname, []).append((key, value))
+        # A replace source can override vanilla even without a native target file.
+        root = replace_dir if occ.replace_scope else lang_dir
+        target_path = root / _mirror_path(occ.rel_path, source_lang, target_lang)
+        by_file.setdefault(target_path, []).append((key, value))
 
-    for fname, items in sorted(by_file.items()):
-        # если мод переводит отдельный мод-русификатор, наши файлы обязаны
-        # называться иначе: одноимённый файл из мода, загруженного позже,
-        # перекрывает наш целиком, и добавленные строки просто исчезнут
-        filename = Path(fname)
-        fname = str(filename.with_name('zz_ck3loc_' + filename.name))
-        target_path = lang_dir / fname
+    for target_path, items in sorted(by_file.items()):
         data = build_new_file(target_lang, items)
         plan.files.append(
             PlannedFile(
@@ -181,14 +188,15 @@ def build_write_plan(
         mod_name = f"[RU] {scan.name}" if target_lang == "russian" else \
             f"[{target_lang.upper()[:2]}] {scan.name}"
         supported = scan.descriptor.supported_version or "1.*"
+        dependencies = (scan.name,) if scan.name else ()
         desc_text = render_descriptor(
-            mod_name, "1.0", supported, tags=["Translation"]
+            mod_name, "1.0", supported, tags=["Translation"], dependencies=dependencies
         ).encode("utf-8")
         plan.files.append(
             PlannedFile(patch_root / "descriptor.mod", desc_text, [], "descriptor")
         )
         dot_mod = render_descriptor(
-            mod_name, "1.0", supported, tags=["Translation"],
+            mod_name, "1.0", supported, tags=["Translation"], dependencies=dependencies,
             path=str(patch_root).replace("\\", "/"),
         ).encode("utf-8")
         plan.files.append(
@@ -197,11 +205,12 @@ def build_write_plan(
                 dot_mod, [], "dot_mod",
             )
         )
+        plan.built_at = built_at or time.strftime("%Y-%m-%dT%H:%M:%S")
         manifest = {
             "mod_id": mod_id,
             "source_lang": project["source_lang"],
             "target_lang": target_lang,
-            "built_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "built_at": plan.built_at,
             "source_descriptor_version": scan.descriptor.version,
             "keys": sorted(writable),
         }
@@ -227,7 +236,43 @@ def _latest_outputs(conn, project_id: int):
         (project_id,)).fetchall()
 
 
-def prepare_write_plan(conn, project_id: int, plan: WritePlan) -> WritePlan:
+def _snapshot_path(data: bytes) -> Path:
+    return backups_dir() / "outputs" / hashlib.sha256(data).hexdigest()
+
+
+def _archive_output(data: bytes) -> None:
+    """Keep one exact copy per distinct output, including the first write."""
+    snapshot = _snapshot_path(data)
+    if snapshot.is_file() and snapshot.read_bytes() == data:
+        return
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    tmp = snapshot.with_name(uuid.uuid4().hex)
+    try:
+        with tmp.open('xb') as stream:
+            stream.write(data)
+        if tmp.read_bytes() != data:
+            raise OSError("Output snapshot verification failed")
+        os.replace(tmp, snapshot)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def output_snapshot(file_hash: str) -> bytes | None:
+    """The database stores only the short digest. Require the complete archive hash too."""
+    if len(file_hash) != 16 or any(c not in '0123456789abcdef' for c in file_hash):
+        return None
+    from .db import data_dir
+    directory = data_dir() / 'backups' / 'outputs'
+    matches = list(directory.glob(file_hash + '*'))
+    if len(matches) != 1 or matches[0].is_symlink() or not matches[0].is_file():
+        return None
+    data = matches[0].read_bytes()
+    return data if hashlib.sha256(data).hexdigest() == matches[0].name else None
+
+
+def prepare_write_plan(conn, project_id: int, plan: WritePlan, *,
+                       check_path: Callable[[Path], None] | None = None,
+                       check_retired: Callable[[Path, str], None] | None = None) -> WritePlan:
     """Resolve ownership and collisions before the user sees the file preview."""
     ours = {r['abs_path']: r for r in _latest_outputs(conn, project_id)}
     mappings = {r['logical_path']: r['abs_path'] for r in conn.execute(
@@ -236,7 +281,12 @@ def prepare_write_plan(conn, project_id: int, plan: WritePlan) -> WritePlan:
     for pf in plan.files:
         logical = str(pf.abs_path)
         if logical in mappings:
-            pf.abs_path = Path(mappings[logical])
+            mapped = Path(mappings[logical])
+            if mapped.parent != pf.abs_path.parent:
+                raise ValueError('Изменился каталог файла. Проверьте проект.')
+            pf.abs_path = mapped
+        if check_path:
+            check_path(pf.abs_path)
         base = pf.abs_path
         n = 0
         while ((pf.abs_path.exists() and str(pf.abs_path) not in ours)
@@ -245,12 +295,25 @@ def prepare_write_plan(conn, project_id: int, plan: WritePlan) -> WritePlan:
                 raise ValueError(f'Unowned patch metadata: {pf.abs_path}')
             n += 1
             pf.abs_path = base.with_name(f'zz_ck3loc_{n}_{base.name}')
+            if check_path:
+                check_path(pf.abs_path)
         reserved.add(str(pf.abs_path))
         plan.path_mappings[logical] = str(pf.abs_path)
     plan.delete_paths = [Path(p) for p, r in ours.items()
                          if p not in reserved and r['write_mode'] == plan.write_mode
                          and Path(p).suffix.lower() == '.yml']
+    retired = {}
+    if check_retired:
+        retired = {Path(p): r['write_mode'] for p, r in ours.items()
+                   if r['write_mode'] != plan.write_mode}
+        if retired and (not plan.files or set(map(str, retired)) & reserved):
+            raise ValueError('Проверьте состав и назначение новой сборки перед переносом')
+        plan.delete_paths.extend(retired)
     for p in [f.abs_path for f in plan.files] + plan.delete_paths:
+        if p in retired:
+            check_retired(p, retired[p])
+        elif check_path:
+            check_path(p)
         actual = hashlib.sha256(p.read_bytes()).hexdigest()[:16] if p.exists() else None
         if actual is not None and str(p) in ours and actual != ours[str(p)]['file_hash']:
             raise ValueError(f'File edited outside the application: {p}')
@@ -277,8 +340,11 @@ def apply_write_plan(
     conn.execute('SAVEPOINT write_outputs')
     try:
         for pf in plan.files:
+            _archive_output(pf.data)
             backup = write_atomic(pf.abs_path, pf.data, backup_dir=mod_backup)
             changed.append(pf.abs_path)
+            if pf.abs_path.read_bytes() != pf.data:
+                raise OSError("Output verification failed")
             if backup:
                 result.backups.append(backup)
             result.written.append(pf.abs_path)
@@ -314,13 +380,22 @@ def apply_write_plan(
         for logical, path in plan.path_mappings.items():
             conn.execute('''INSERT INTO output_paths VALUES (?,?,?) ON CONFLICT(project_id,logical_path)
                 DO UPDATE SET abs_path=excluded.abs_path''', (project_id, logical, path))
-        conn.execute('RELEASE write_outputs')
         if commit:
+            # COMMIT closes all savepoints. Releasing the outermost one first
+            # would already commit and prevent recovery on a failed commit.
             conn.commit()
+        else:
+            conn.execute('RELEASE write_outputs')
     except Exception as error:
-        conn.execute('ROLLBACK TO write_outputs')
-        conn.execute('RELEASE write_outputs')
         failed = []
+        try:
+            if commit:
+                conn.rollback()
+            elif conn.in_transaction:
+                conn.execute('ROLLBACK TO write_outputs')
+                conn.execute('RELEASE write_outputs')
+        except sqlite3.Error:
+            failed.append('database')
         for p in reversed(changed):
             try:
                 if originals[p] is None:

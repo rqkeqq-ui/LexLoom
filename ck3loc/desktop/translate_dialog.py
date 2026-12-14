@@ -190,6 +190,16 @@ class TranslateOptions(QWidget):
     def provider(self) -> str:
         return self.combo.currentData()
 
+    def use_plan(self, plan: dict) -> None:
+        index = self.combo.findData(plan['provider'])
+        if index < 0:
+            raise ValueError(tr('Переводчик недоступен'))
+        self.combo.setCurrentIndex(index)
+        self.size.setValue(plan['batch'])
+        self.use_vanilla.setChecked(plan['vanilla'])
+        self.use_memory.setChecked(True)
+        self.allow_service_memory.setChecked(False)
+
     def max_workers(self) -> int:
         """Сколько запросов уйдёт одновременно с учётом ограничения переводчика."""
         limit = getattr(PROVIDERS[self.provider()], 'max_workers', None)
@@ -232,14 +242,14 @@ class TranslateDialog(QDialog):
     """Exact selected scope, requests into drafts, explicit review and apply."""
 
     def __init__(self, mod_id, estimate_html='', parent=None, *, ctx=None, keys=None,
-                 what='outdated', job_id=None):
+                 what='outdated', job_id=None, mod_dir=None):
         super().__init__(parent)
         from ck3loc.core import db
         from ck3loc.core.ops import load_project_context
         self.conn = db.connect()
         cfg = settings.load()
         self.ctx = load_project_context(self.conn, mod_id, cfg['source_lang'], cfg['target_lang'],
-                                        mod_dir=ctx.scan.mod_dir if ctx else None)
+                                        mod_dir=ctx.scan.mod_dir if ctx else mod_dir)
         self.mod_id, self.keys, self.what = mod_id, set(keys or ()), what
         self.job_id, self.stats, self.worker = job_id, None, None
         self._background = False
@@ -277,6 +287,12 @@ class TranslateDialog(QDialog):
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         v.addWidget(self.summary)
+        self.prompt = QPlainTextEdit()
+        self.prompt.setReadOnly(True)
+        self.prompt.setMaximumHeight(110)
+        self.prompt.setAccessibleName(tr('Предпросмотр промпта'))
+        self.prompt.hide()
+        v.addWidget(self.prompt)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels([tr(s) for s in ('Ключ', 'Исходник', 'Текущий перевод', 'Что будет')])
         header = self.table.horizontalHeader()
@@ -413,6 +429,11 @@ class TranslateDialog(QDialog):
         size = self.opts.batch_size()
         requests = (to_send + size - 1) // size
         model = self.opts.model_name()
+        from ck3loc.core.pipeline import preview_prompts
+
+        prompts = preview_prompts(self.ctx,self.planned,name,size)
+        self.prompt.setPlainText('\n\n———\n\n'.join(prompts))
+        self.prompt.setVisible(bool(prompts))
         lines = [tr_format('Строк: {n}; подставится из ванили и памяти: {reused}; уйдёт переводчику: {sent} '
                            '({requests} запросов по {size} строк).',
                            n=len(self.planned), reused=reused, sent=to_send, requests=requests, size=size)
@@ -637,6 +658,7 @@ class TranslateDialog(QDialog):
             super().done(self._close_after_stop)
 
     def cleanup(self, *_):
+        self._debounce.stop()
         if self._background:
             return
         if self.worker and self.worker.isRunning():

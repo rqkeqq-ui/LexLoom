@@ -1,14 +1,16 @@
 <div align="center">
 
-# CK3 Localization Manager
+# LexLoom — Paradox Localization Manager
 
 **Supported interface languages: English, Russian, German, French, Spanish, Simplified Chinese, and Korean.**
 
 ### More stories in your language.
 
-Translate Crusader Kings III mods, keep up with changes and restore your work after updates.
+Translate mods, track changes and restore your work after updates.
 
-[**Download the app**](https://github.com/rqkeqq-ui/ck3translate/releases) · [Steam Workshop Database](https://steamcommunity.com/sharedfiles/filedetails/?id=3799038632) · [User guide](docs/USER_GUIDE.en.md) · [Report an issue](https://github.com/rqkeqq-ui/ck3translate/issues) · [Русский](docs/README.ru.md)
+LexLoom is being developed for Paradox games. The current 0.3.1 release is called **CK3 Localization Manager** and supports Crusader Kings III.
+
+[**Download the app**](https://github.com/rqkeqq-ui/LexLoom/releases) · [Steam Workshop Database](https://steamcommunity.com/sharedfiles/filedetails/?id=3799038632) · [User guide](docs/USER_GUIDE.en.md) · [Report an issue](https://github.com/rqkeqq-ui/LexLoom/issues) · [Русский](docs/README.ru.md)
 
 </div>
 
@@ -16,7 +18,7 @@ Translate Crusader Kings III mods, keep up with changes and restore your work af
 
 ## Your favorite mod just updated. Keep its translation up to date, too.
 
-CK3 Localization Manager brings mod translation into one place: find missing text, translate what you need and restore files created by the app. For players who want to understand every event, and translators who want to keep their progress through every update.
+LexLoom brings mod translation into one place: find missing text, translate what you need and restore files created by the app. For players who want to understand every event, and translators who want to keep their progress through every update.
 
 ### Your whole library at a glance
 
@@ -24,7 +26,7 @@ Scan Steam Workshop subscriptions and local CK3 mods together. Choose your local
 
 ### Translate your way
 
-Export a JSONL task with a ready-to-use prompt, send it to ChatGPT, Claude, DeepSeek or another chat, then import the result. No API key is needed for this workflow; free access depends on the chat service. Or translate in the app: "Google Translate · free" works without a key (unofficial public gateway with rate limits), Google Cloud, DeepL, Yandex, Claude and OpenAI-compatible APIs work with your key, and a local AI server (LM Studio, llama.cpp, Ollama) works by URL without a key. A ChatGPT subscription can be used through Sign in with ChatGPT (preview, paid plan required). Provider pricing and limits apply. XLIFF exchange is available for translation tools.
+Export a JSONL task with a ready-to-use prompt, send it to ChatGPT, DeepSeek or another chat, then import the result. No API key is needed for this workflow; free access depends on the chat service. Or translate in the app: "Google Translate · free" works without a key (unofficial public gateway with rate limits), Google Cloud, DeepL, Yandex, Claude and OpenAI-compatible APIs work with your key, and a local AI server (LM Studio, llama.cpp, Ollama) works by URL without a key. A ChatGPT subscription can be used through Sign in with ChatGPT (preview, paid plan required). Provider pricing and limits apply. XLIFF exchange is available for translation tools.
 
 ### Keep the work you have already done
 
@@ -46,7 +48,7 @@ Actual application screens, shown in English with fictional demonstration mods. 
 
 ## Get started in minutes
 
-1. Open [Releases](https://github.com/rqkeqq-ui/ck3translate/releases) and download the archive for your operating system.
+1. Open [Releases](https://github.com/rqkeqq-ui/LexLoom/releases) and download the archive for your operating system.
 2. Extract the **entire archive**. Run `CK3LocalizationManager.exe` on Windows, `CK3LocalizationManager` on Linux, or the `.app` on macOS. No Python installation required.
 3. Choose your languages and scan your library. Set the Steam or local mod folder in Settings if it is not detected automatically.
 4. Open a mod, translate missing text, review the result and write your translation.

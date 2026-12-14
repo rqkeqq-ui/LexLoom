@@ -36,20 +36,21 @@ def main() -> None:
     executable = dist / "CK3LocalizationManager" / ("CK3LocalizationManager.exe" if system == "windows" else "CK3LocalizationManager")
     if system == "darwin":
         executable = dist / "CK3LocalizationManager.app" / "Contents" / "MacOS" / "CK3LocalizationManager"
-    with tempfile.TemporaryDirectory() as temporary:
-        data = Path(temporary)
-        (data / "settings.json").write_text(json.dumps({
-            "ui_lang": "en", "scan_on_start": False, "fetch_covers": False,
-            "steam_path": str(data / "steam"), "community_db_enabled": False,
-        }), encoding="utf-8")
-        env = dict(os.environ, CK3LOC_DATA=temporary, CK3LOC_PDX_MOD_DIR=str(data / "mods"),
-                   QT_QPA_PLATFORM="offscreen")
-        try:
-            subprocess.run([str(executable), "--smoke-test"], env=env, check=True, timeout=45)
-        except (subprocess.SubprocessError, OSError):
-            for log in data.glob("*.log"):
-                print(log.read_text(encoding="utf-8", errors="replace"))
-            raise
+    if '--package-only' not in sys.argv:
+        with tempfile.TemporaryDirectory() as temporary:
+            data = Path(temporary)
+            (data / "settings.json").write_text(json.dumps({
+                "ui_lang": "en", "scan_on_start": False, "fetch_covers": False,
+                "steam_path": str(data / "steam"), "community_db_enabled": False,
+            }), encoding="utf-8")
+            env = dict(os.environ, CK3LOC_DATA=temporary, CK3LOC_PDX_MOD_DIR=str(data / "mods"),
+                       QT_QPA_PLATFORM="offscreen")
+            try:
+                subprocess.run([str(executable), "--smoke-test"], env=env, check=True, timeout=45)
+            except (subprocess.SubprocessError, OSError):
+                for log in data.glob("*.log"):
+                    print(log.read_text(encoding="utf-8", errors="replace"))
+                raise
     for source, name in [("LICENSE", "LICENSE"), ("docs/THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md"),
                          ("docs/USER_GUIDE.en.md", "USER_GUIDE.en.md"),
                          ("docs/USER_GUIDE.ru.md", "USER_GUIDE.ru.md")]:

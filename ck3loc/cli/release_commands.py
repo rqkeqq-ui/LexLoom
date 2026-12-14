@@ -1,14 +1,17 @@
 """Draft, exchange and history CLI uses the same operations as the desktop UI."""
 from __future__ import annotations
+import hashlib
 import json
 import signal
 from pathlib import Path
-from ck3loc.core import db
+from ck3loc.core import db, service_removal
 from ck3loc.core.ops import load_project_context, rows_to_translate
 from ck3loc.core.exchange import plan_export, write_export, import_files, stage_import, route_files, result_files
 from ck3loc.core.jobs import (CancellationToken, encode, unit_value, preview_job, apply_job,
                              preview_undo, undo_action, discard_job, preview_service_removal,
                              remove_service_translations)
+from ck3loc.core.scanner import semantic_hash
+from ck3loc.core.store import get_units
 
 
 def read_keys(path, mod_id='') -> set[str]:
@@ -47,6 +50,25 @@ def export(args):
         conn.close()
 
 
+def _selection(args, mod_id: str) -> set[str] | None:
+    if not args.keys_file:
+        if args.policy == 'replace-selected':
+            raise ValueError('Replacement requires --keys-file')
+        return None
+    keys = read_keys(args.keys_file, mod_id)
+    if not keys:
+        raise ValueError('No keys selected for this mod')
+    return keys
+
+
+def _draft_plan(ctx, job_id: str, policy: str, keys: set[str] | None) -> dict:
+    preview = preview_job(ctx, job_id)
+    allowed = {'add', 'replace'} if policy == 'replace-selected' else {'add'}
+    selected = [r.key for r in preview if r.change in allowed and (keys is None or r.key in keys)]
+    return {'project_id': ctx.project_id, 'job_id': job_id, 'policy': policy,
+            'selected': selected, 'preview': [r.__dict__ for r in preview]}
+
+
 def import_results(args):
     conn = db.connect()
     try:
@@ -54,16 +76,12 @@ def import_results(args):
         report = import_files(ctx, [Path(p) for p in args.file], args.export_id)
         print(encode({'accepted':len(report.accepted),'rejected':[r.__dict__ for r in report.rejected],
                       'warnings':report.warnings,'fatal':report.fatal}))
-        if not report.ok:
+        if not report.ok or not report.accepted:
             return 1
-        if args.policy == 'replace-selected' and not args.keys_file:
-            raise ValueError('Replacement requires --keys-file')
+        keys = _selection(args, args.mod_id)
         if not args.dry_run:
             job = stage_import(ctx, report, args.provider)
-            preview = preview_job(ctx, job)
-            print(encode({'job_id':job,'preview':[r.__dict__ for r in preview]}))
-            keys = read_keys(args.keys_file, args.mod_id) if args.policy == 'replace-selected' else None
-            print(encode(apply_job(ctx, job, keys).__dict__))
+            print(encode(_draft_plan(ctx, job, args.policy, keys)))
         return 0
     finally:
         conn.close()
@@ -146,7 +164,9 @@ def batch_import(args):
             report = import_files(ctx,paths)
             print(encode({'project_id':pid,'accepted':len(report.accepted),'rejected':[r.__dict__ for r in report.rejected],
                           'warnings':report.warnings,'fatal':report.fatal}))
-            if report.ok and not args.dry_run:
+            if not report.ok or not report.accepted:
+                errors.append(f"{project['mod_id']}: no valid results")
+            elif not args.dry_run:
                 print(encode({'project_id':pid,'job_id':stage_import(ctx,report)}))
         print(encode({'errors':errors}))
         return int(bool(errors))
@@ -189,9 +209,39 @@ def batch(args):
         conn.close()
 
 
+def _service_files(conn, args) -> int:
+    project = conn.execute("""SELECT p.* FROM translation_projects p
+        JOIN translation_actions a ON p.id=a.project_id
+        WHERE a.kind='remove_service' AND a.id=?""", (args.id,)).fetchone()
+    if not project or args.keys_file:
+        raise ValueError('Expected one complete removal action')
+    ctx = load_project_context(conn, project['mod_id'], project['source_lang'], project['target_lang'])
+    if not ctx or ctx.project_id != project['id']:
+        raise ValueError('Project unavailable')
+    conn.execute('BEGIN IMMEDIATE' if args.apply else 'BEGIN')
+    restore = args.action == 'restore-files'
+    changes = service_removal.plan_action(ctx, args.id, restore=restore)
+    if not changes:
+        raise ValueError('No matching files')
+    plan = dict(action=args.action, action_id=args.id, mod_id=project['mod_id'],
+                project_id=ctx.project_id, files=[c.describe() for c in changes],
+                source_revision=hashlib.sha256(encode(ctx.source_values).encode('utf-8')).hexdigest())
+    revision = hashlib.sha256(encode(plan).encode('utf-8')).hexdigest()
+    print(encode(dict(plan, revision=revision)))
+    if args.apply:
+        if args.revision != revision:
+            raise ValueError('Pass --revision from the current file preview')
+        result = service_removal.apply_files(ctx, args.id, changes, restore=restore)
+        print(encode(dict(written=len(result.written), backups=len(result.backups),
+                          deleted=sum(c.after is None for c in changes))))
+    return 0
+
+
 def jobs(args):
     conn=db.connect()
     try:
+        if args.action in ('remove-files', 'restore-files'):
+            return _service_files(conn, args)
         if args.action=='list':
             print(encode([dict(r) for r in conn.execute('SELECT * FROM translation_jobs ORDER BY rowid DESC')]))
             return 0
@@ -211,9 +261,22 @@ def jobs(args):
         if not ctx:
             raise ValueError('Mod unavailable')
         if args.action=='apply':
-            print(encode([r.__dict__ for r in preview_job(ctx,args.id)]))
+            keys = _selection(args, project['mod_id'])
             if args.apply:
-                print(encode(apply_job(ctx,args.id,read_keys(args.keys_file,project['mod_id']) if args.keys_file else None).__dict__))
+                conn.execute('BEGIN IMMEDIATE')
+            plan = _draft_plan(ctx, args.id, args.policy, keys)
+            print(encode(plan))
+            if args.apply:
+                # Preserve conflict details for blocked keys requested explicitly.
+                selected = set(plan['selected'])
+                if keys:
+                    selected.update(row['key'] for row in plan['preview']
+                                    if row['key'] in keys and row['change'] == 'blocked')
+                if selected:
+                    result = apply_job(ctx, args.id, selected)
+                    print(encode(result.__dict__))
+                    return int(bool(result.conflicts))
+                print(encode({'changed': [], 'conflicts': [], 'action_id': ''}))
         elif args.action=='resume':
             from ck3loc.core.pipeline import translate_rows
             from ck3loc.providers.registry import make_provider
@@ -234,24 +297,110 @@ def jobs(args):
         conn.close()
 
 
+def _removal_rows(ctx, selection: dict, update_files: bool) -> list[dict]:
+    sources = ctx.source_values
+    rows = []
+    for candidate in preview_service_removal(ctx):
+        key = candidate.key
+        if key not in selection:
+            continue
+        unit = ctx.units[key]
+        if selection[key].get('provider', unit['provider']) != unit['provider']:
+            continue
+        rows.append({
+            **candidate.__dict__, 'mod_id': ctx.project['mod_id'], 'game': 'ck3',
+            'project_id': ctx.project_id, 'source_lang': ctx.project['source_lang'],
+            'target_lang': ctx.project['target_lang'], 'provider': unit['provider'],
+            'source': sources[key], 'source_revision': semantic_hash(sources[key]),
+            'baseline': json.loads(unit_value(unit)), 'update_game_files': update_files,
+        })
+    return sorted(rows, key=lambda row: row['key'])
+
+
+def _removal_files(ctx, rows: list[dict]) -> list[dict]:
+    chosen = {row['key']: row['baseline'] for row in rows}
+    return [change.describe() for change in service_removal.plan_removal(ctx, chosen)]
+
+
+def _checked_removal(conn, args, mod_id: str, selection: dict, files: dict):
+    if any(row.get('game') != 'ck3' or row.get('source_lang') != args.source
+           or row.get('target_lang') != args.target for row in selection.values()):
+        raise ValueError('Selection conflict: pass the reviewed --dry-run output to --selection')
+    # Resolve automatic glossary imports before taking the write lock. Existing
+    # projects only, as ensure_project would commit a newly created project.
+    project = conn.execute('''SELECT id FROM translation_projects
+        WHERE mod_id=? AND source_lang=? AND target_lang=?''',
+        (mod_id, args.source, args.target)).fetchone()
+    if not project or any(r.get('project_id') != project['id'] for r in selection.values()):
+        raise ValueError(f'Selection conflict: project {mod_id} changed')
+    ctx = load_project_context(conn, mod_id, args.source, args.target)
+    if not ctx or ctx.project_id != project['id']:
+        raise ValueError(f'Selection conflict: mod {mod_id} unavailable')
+    if not conn.in_transaction:
+        conn.execute('BEGIN IMMEDIATE')
+    ctx.units = get_units(conn, ctx.project_id)
+    current = _removal_rows(ctx, selection, args.update_game_files)
+    if {row['key']: row for row in current} != selection:
+        raise ValueError(f'Selection conflict: repeat preview for {mod_id}')
+    if args.update_game_files and files.get(mod_id) != _removal_files(ctx, current):
+        raise ValueError(f'File selection conflict: repeat preview for {mod_id}')
+    return ctx
+
+
 def remove_services(args):
-    selections=json.loads(Path(args.selection).read_text(encoding='utf-8-sig'))
-    conn=db.connect()
+    selections = json.loads(Path(args.selection).read_text(encoding='utf-8-sig'))
+    files = {}
+    if isinstance(selections, dict):
+        files = selections.get('files', {})
+        selections = selections.get('rows')
+    if not isinstance(files, dict):
+        raise ValueError('Invalid file selection')
+    if not isinstance(selections, list) or not selections:
+        raise ValueError('Expected a non-empty selection')
+    grouped = {}
+    for row in selections:
+        if not isinstance(row, dict) or not all(isinstance(row.get(field), str) and row[field]
+                                                for field in ('mod_id', 'key')):
+            raise ValueError('Selection requires mod_id and key')
+        group = grouped.setdefault(row['mod_id'], {})
+        if row['key'] in group:
+            raise ValueError('Duplicate removal key')
+        group[row['key']] = row
+    apply = args.apply and not args.dry_run
+    conn = db.connect()
     try:
-        grouped={}
-        for row in selections:
-            grouped.setdefault(row['mod_id'],[]).append(row)
-        for mod_id, selection in grouped.items():
-            ctx=load_project_context(conn,mod_id,args.source,args.target)
-            if not ctx:
-                print(f'{mod_id}: unavailable')
-                continue
-            candidates={r.key:r for r in preview_service_removal(ctx)}
-            keys={r['key'] for r in selection} & set(candidates)
-            print(encode({'mod_id':mod_id,'rows':[candidates[k].__dict__ for k in sorted(keys)]}))
-            if args.apply and not args.dry_run:
-                baselines={k:unit_value(ctx.units[k]) for k in keys}
-                print(encode(remove_service_translations(ctx,baselines,update_game_files=args.update_game_files).__dict__))
+        if not apply:
+            preview = {'rows': []}
+            for mod_id, selection in grouped.items():
+                ctx = load_project_context(conn, mod_id, args.source, args.target)
+                if not ctx:
+                    raise ValueError(f'Mod {mod_id} unavailable')
+                rows = _removal_rows(ctx, selection, args.update_game_files)
+                preview['rows'].extend(rows)
+                if args.update_game_files:
+                    preview.setdefault('files', {})[mod_id] = _removal_files(ctx, rows)
+            print(encode(preview))
+            return 0
+        if len(grouped) > 1:
+            # Warm the community cache and reject stale plans before any changes.
+            for mod_id, selection in grouped.items():
+                _checked_removal(conn, args, mod_id, selection, files)
+        results = []
+        with conn:
+            for mod_id, selection in grouped.items():
+                ctx = _checked_removal(conn, args, mod_id, selection, files)
+                baselines = {key: encode(row['baseline']) for key, row in selection.items()}
+                result = remove_service_translations(ctx, baselines,
+                    update_game_files=args.update_game_files, commit=args.update_game_files)
+                if result.conflicts:
+                    raise ValueError(f'Selection conflict: repeat preview for {mod_id}')
+                receipt = encode({'mod_id': mod_id, **result.__dict__})
+                if args.update_game_files:
+                    print(receipt)
+                else:
+                    results.append(receipt)
+        for receipt in results:
+            print(receipt)
         return 0
     finally:
         conn.close()
@@ -327,15 +476,19 @@ def register(sub):
     p.add_argument('--dry-run',action='store_true')
     p.set_defaults(func=batch_import)
     p=sub.add_parser('jobs')
-    p.add_argument('action',choices=['list','resume','discard','apply','undo'])
+    p.add_argument('action',choices=['list','resume','discard','apply','undo','remove-files','restore-files'])
+    p.add_argument('--revision', help='Отпечаток из просмотра remove-files или restore-files')
     p.add_argument('id',nargs='?')
     p.add_argument('--apply',action='store_true')
     p.add_argument('--keys-file')
+    p.add_argument('--policy', choices=['missing-only', 'replace-selected'], default='missing-only',
+                   help='Для замены заполненных строк укажите replace-selected и --keys-file')
     p.add_argument('--provider')
     p.add_argument('--rows-per-request',type=positive)
     p.set_defaults(func=jobs)
     p=sub.add_parser('remove-service-translations')
-    p.add_argument('--selection',required=True)
+    p.add_argument('--selection',required=True,
+                   help='JSON со списком mod_id и key. Для --apply передайте результат --dry-run')
     p.add_argument('--dry-run',action='store_true')
     p.add_argument('--apply',action='store_true')
     p.add_argument('--update-game-files',action='store_true')

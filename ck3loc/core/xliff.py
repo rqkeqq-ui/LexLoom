@@ -37,16 +37,8 @@ class XliffExportResult:
     unit_count: int
 
 
-def export_xliff(
-    conn,
-    project_id: int,
-    rows: list[dict],
-    out_path: Path,
-    source_lang: str,
-    target_lang: str,
-    *, export_id: str | None = None, offset: int = 0,
-) -> XliffExportResult:
-    export_id = export_id or uuid.uuid4().hex
+def xliff_payload(rows: list[dict], source_lang: str, target_lang: str,
+                  export_id: str, offset: int = 0) -> tuple[bytes, list[tuple]]:
     ET.register_namespace("", NS)
     root = ET.Element(
         f"{{{NS}}}xliff",
@@ -76,9 +68,23 @@ def export_xliff(
             (export_id, unit_id, row["key"], row["source"],
              semantic_hash(row["source"]))
         )
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True), reg_rows
+
+
+def export_xliff(
+    conn,
+    project_id: int,
+    rows: list[dict],
+    out_path: Path,
+    source_lang: str,
+    target_lang: str,
+    *, export_id: str | None = None, offset: int = 0,
+) -> XliffExportResult:
+    export_id = export_id or uuid.uuid4().hex
+    data, reg_rows = xliff_payload(rows, source_lang, target_lang, export_id, offset)
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    ET.ElementTree(root).write(out_path, encoding="utf-8", xml_declaration=True)
+    out_path.write_bytes(data)
 
     conn.execute(
         """INSERT OR IGNORE INTO exports (export_id, project_id, format, created_at,

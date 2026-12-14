@@ -39,13 +39,16 @@ class Candidate:
     machine: int = 0    # из rows — непроверенный машинный перевод на замену
 
 
-def load_candidates(conn, report, token, include_machine: bool = False) -> list[Candidate]:
+def load_candidates(conn, report, token, include_machine: bool = False,
+                    mod_ids: frozenset[str] | None = None, planned_keys=None) -> list[Candidate]:
     from ck3loc.core.mod_library import discover_mods
     from ck3loc.core.ops import load_project_context, rows_to_translate
     from ck3loc.core.writer import verify_outputs
 
     cfg = settings.load()
     mods = discover_mods().mods
+    if mod_ids is not None:
+        mods = [mod for mod in mods if mod.mod_id in mod_ids]
     result = []
     for i, mod in enumerate(mods, 1):
         if token.cancelled:
@@ -55,7 +58,8 @@ def load_candidates(conn, report, token, include_machine: bool = False) -> list[
         if ctx is None:
             continue
         lost = any(c.state == 'missing' for c in verify_outputs(conn, ctx.project_id))
-        rows = rows_to_translate(ctx, 'missing')
+        rows = (rows_to_translate(ctx, 'selected', planned_keys.get(mod.mod_id,set()))
+                if planned_keys is not None else rows_to_translate(ctx, 'missing'))
         machine = rows_to_translate(ctx, 'service') if include_machine else []
         known = {r['key'] for r in rows}
         rows = sorted(rows + [r for r in machine if r['key'] not in known], key=lambda r: r['key'])
@@ -146,8 +150,10 @@ def _context(conn, cand: Candidate):
 
 
 class BatchDialog(QDialog):
-    def __init__(self, parent=None, *, synchronous: bool = False):
+    def __init__(self, parent=None, *, synchronous: bool = False, mod_ids=None, plan=None):
         super().__init__(parent)
+        self.plan = plan
+        self.mod_ids = None if mod_ids is None else frozenset(mod_ids)
         self.conn = db.connect()
         self.synchronous = synchronous
         self.task = None
@@ -283,7 +289,13 @@ class BatchDialog(QDialog):
     # ---------- список модов ----------
 
     def reload(self):
-        if self.replace_machine.isChecked():
+        if self.mod_ids is not None:
+            include, ids = self.replace_machine.isChecked(), self.mod_ids
+            planned = ({p['id']:set(p['keys'])|{r['key'] for r in p['reused']}
+                        for p in self.plan['projects']} if self.plan else None)
+            def load(conn, report, token):
+                return load_candidates(conn, report, token, include, ids, planned)
+        elif self.replace_machine.isChecked():
             def load(conn, report, token):
                 return load_candidates(conn, report, token, include_machine=True)
         else:
@@ -427,7 +439,10 @@ class BatchDialog(QDialog):
         if not chosen:
             QMessageBox.information(self, tr('Массовый перевод'), tr('Нет выбранных строк для перевода.'))
             return
-        BatchTranslateDialog(chosen, parent=self).exec()
+        dialog = BatchTranslateDialog(chosen, parent=self)
+        if self.plan:
+            dialog.opts.use_plan(self.plan)
+        dialog.exec()
         self.reload()
 
     # ---------- импорт ----------

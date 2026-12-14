@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+import sys
 from pathlib import Path
 
 ROOT = Path(SPECPATH).resolve().parent
@@ -7,7 +8,11 @@ from PyInstaller.utils.hooks import collect_submodules
 from PyInstaller.utils.hooks import copy_metadata
 
 datas = [(str(ROOT / 'ck3loc/lang'), 'ck3loc/lang'), (str(ROOT / 'ck3loc/community_db_config.json'), 'ck3loc')]
+datas.append((str(ROOT / 'ck3loc/desktop/qml'), 'ck3loc/desktop/qml'))
+datas.append((str(ROOT / 'ck3loc/desktop/mark-outline.svg'), 'ck3loc/desktop'))
 hiddenimports = []
+datas.append((str(ROOT / 'ck3loc/desktop/rqke-weave.svg'), 'ck3loc/desktop'))
+hiddenimports.append('PySide6.QtSvg')
 datas += copy_metadata('keyring')
 datas += copy_metadata('PyJWT')
 datas += copy_metadata('cryptography')
@@ -44,6 +49,7 @@ exe = EXE(
     strip=False,
     upx=True,
     console=False,
+    icon=str(ROOT / '.github/rqke.ico') if sys.platform == 'win32' else None,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

@@ -47,6 +47,24 @@ def path_key(path: Path) -> str:
     return os.path.normcase(str(path.resolve()))
 
 
+def extra_mod_roots(configured: object, game: str) -> list[Path]:
+    """Only explicit per-game absolute folders can extend the scanned library."""
+    entries = configured.get(game) if isinstance(configured, dict) else None
+    if not isinstance(entries, list):
+        return []
+    roots = []
+    for value in entries:
+        if not isinstance(value, str) or not value or "\0" in value:
+            continue
+        try:
+            path = Path(value).expanduser()
+        except RuntimeError:
+            continue
+        if path.is_absolute():
+            roots.append(path)
+    return roots
+
+
 @dataclass(frozen=True)
 class InstalledMod:
     mod_id: str
@@ -110,25 +128,42 @@ def discover_mods(steam_path: Path | None = None, local_path: Path | None = None
             if result.complete:
                 result.complete_roots.append(content.resolve())
             result.complete = result.complete and was_complete
-    root = local_path if local_path is not None else local_mods_dir()
-    other_roots_complete = result.complete
-    result.complete = True
-    try:
-        children = sorted(root.iterdir())
-    except FileNotFoundError:
-        if local_path is not None or settings.get("local_mods_path"):
+    primary = local_path if local_path is not None else local_mods_dir()
+    roots = [primary]
+    if local_path is None:
+        roots.extend(extra_mod_roots(settings.get("extra_mod_folders"), "ck3"))
+    scanned = set()
+    for index, root in enumerate(roots):
+        is_extra = index > 0
+        try:
+            root = root.resolve()
+            if root in scanned:
+                continue
+            scanned.add(root)
+            children = sorted(root.iterdir())
+        except FileNotFoundError:
+            if is_extra or local_path is not None or settings.get("local_mods_path"):
+                result.complete = False
+                result.warnings.append(f"Local mod directory not found: {root}")
+            continue
+        except (OSError, RuntimeError) as exc:
             result.complete = False
-            result.warnings.append(f"Local mod directory not found: {root}")
-        return result
-    except OSError as exc:
-        result.complete = False
-        result.warnings.append(f"{root}: {exc}")
-        return result
-    for child in children:
-        if child.is_dir() and ((child / "descriptor.mod").is_file() or (child / "localization").is_dir()):
-            add(child, "local")
-        elif child.is_file() and child.suffix.lower() == ".mod":
+            result.warnings.append(f"{root}: {exc}")
+            continue
+        other_roots_complete = result.complete
+        result.complete = True
+        for child in children:
             try:
+                if child.is_dir():
+                    # Extra library roots authorize their children only. External
+                    # launcher references belong to the primary Paradox folder.
+                    if is_extra and child.resolve().parent != root:
+                        continue
+                    if (child / "descriptor.mod").is_file() or (child / "localization").is_dir():
+                        add(child, "local")
+                    continue
+                if is_extra or child.suffix.lower() != ".mod" or not child.is_file():
+                    continue
                 fields = dict(_FIELD_RE.findall(child.read_text(encoding="utf-8-sig")))
                 from .community_db import configured_workshop_id
                 if fields.get('remote_file_id') == configured_workshop_id():
@@ -142,11 +177,11 @@ def discover_mods(steam_path: Path | None = None, local_path: Path | None = None
                     raise ValueError("Missing path in launcher descriptor")
                 target = Path(value.replace("\\", "/")).expanduser()
                 add(target if target.is_absolute() else root.parent / target, "local")
-            except (OSError, ValueError) as exc:
-                if isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError):
+            except (OSError, ValueError, RuntimeError) as exc:
+                if isinstance(exc, (OSError, RuntimeError)) and not isinstance(exc, FileNotFoundError):
                     result.complete = False
                 result.warnings.append(f"{child}: {exc}")
-    if result.complete:
-        result.complete_roots.append(root.resolve())
-    result.complete = result.complete and other_roots_complete
+        if result.complete:
+            result.complete_roots.append(root)
+        result.complete = result.complete and other_roots_complete
     return result

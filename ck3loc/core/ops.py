@@ -19,6 +19,7 @@ from .status import (
     STALE,
     RowState,
     project_rows,
+    technical,
 )
 from .steam import list_workshop_mod_dirs, read_workshop_acf, workshop_content_dirs
 from .store import ensure_project, get_project, get_units, upsert_unit, tm_store
@@ -176,8 +177,8 @@ def rows_to_translate(ctx: ProjectContext, what: str = WHAT_OUTDATED,
         raise ValueError('Unknown translation scope')
     src = ctx.source_values
     if what == WHAT_SERVICE:
-        from .provenance import removable
-        wanted = {key for key, unit in ctx.units.items() if removable(dict(unit))}
+        from .provenance import replaceable_service
+        wanted = {key for key, unit in ctx.units.items() if replaceable_service(dict(unit))}
     else:
         wanted = (set(src) if what == WHAT_ALL else set(keys or ()) if what == WHAT_SELECTED
                   else {r.key for r in ctx.rows if r.status in statuses})
@@ -185,7 +186,7 @@ def rows_to_translate(ctx: ProjectContext, what: str = WHAT_OUTDATED,
     summary = ctx.scan.languages.get(ctx.project['source_lang'])
     return [{"key": k, "source": src[k], 'current_target': current.get(k, ''),
              'rel_path': summary.keys[k].rel_path}
-            for k in sorted(wanted) if k in src]
+            for k in sorted(wanted) if k in src and not technical(src[k])]
 
 
 def counts_by_scope(ctx: ProjectContext) -> dict[str, int]:

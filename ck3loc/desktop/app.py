@@ -27,43 +27,71 @@ def _excepthook(exc_type, exc, tb):
     )
 
 
+def create_window():
+    from ck3loc.desktop.workbench import Workbench
+
+    return Workbench()
+
+
+def startup_failure(exc: Exception) -> None:
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from ck3loc.core.db import data_dir
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    hint = ""
+    try:
+        path = data_dir() / "startup-error.log"
+        path.write_text("".join(traceback.format_exception(exc)), encoding="utf-8")
+        hint = f"\n\n{path}"
+    except OSError:
+        pass
+    QMessageBox.critical(None, "LexLoom", f"Не удалось открыть LexLoom.\n\n{exc}\n\n"
+                         "Проверьте доступ к папке данных и совместимость версии базы. "
+                         "Сохраните исходные файлы базы перед восстановлением из копии." + hint)
+
+
 def main() -> int:
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
 
     from ck3loc.core import settings
-    from ck3loc.desktop.main_window import MainWindow
-    from ck3loc.desktop.theme import stylesheet
 
     from ck3loc.core.i18n import DEFAULT_UI_LANG, set_language
 
     app = QApplication(sys.argv)
-    app.setApplicationName("CK3 Localization Manager")
+    app.setApplicationName("LexLoom")
     app.setOrganizationName("ck3loc")
-    app.setStyleSheet(stylesheet(settings.get("theme") or "dark"))
     sys.excepthook = _excepthook
 
     set_language(settings.get("ui_lang") or DEFAULT_UI_LANG)
     smoke_test = "--smoke-test" in sys.argv
-    if not settings.get("ui_lang") and not smoke_test:
-        _first_run(app)
+    from ck3loc.desktop.theme import stylesheet
 
-    win = MainWindow()
+    app.setStyleSheet(stylesheet(settings.get("theme") or "dark"))
+    if not settings.get("ui_lang") and not smoke_test:
+        from .welcome import Welcome
+
+        wizard = Welcome()
+        if not wizard.exec():
+            return 0
+        wizard.deleteLater()
+
+    win = create_window()
     win.show()
     if smoke_test:
-        _smoke_imports()
+        if "--library" not in sys.argv:
+            _smoke_imports()
         QTimer.singleShot(1000, win.close)
     else:
         from ck3loc.desktop.community_prompt import show_community_prompt
         from ck3loc.desktop.update_prompt import UpdateController
 
         win.updates = UpdateController(win)
-        win.settings_page.update_requested.connect(lambda: win.updates.check(manual=True))
         app.aboutToQuit.connect(win.updates.shutdown)
 
         def startup():
             show_community_prompt(win)
-            if win.isVisible():
+            if win.isVisible() and settings.get("check_updates_on_start"):
                 win.updates.check()
 
         QTimer.singleShot(0, startup)
@@ -97,21 +125,3 @@ def _smoke_imports() -> None:
         recover_interrupted(conn)
     finally:
         conn.close()
-
-
-def _first_run(app) -> None:
-    """Первый запуск: спросить язык программы и язык перевода."""
-    from ck3loc.core import settings
-    from ck3loc.core.i18n import set_language
-    from ck3loc.core.vanilla import game_languages
-    from ck3loc.desktop.first_run import FirstRunDialog
-
-    dlg = FirstRunDialog(game_languages())
-    dlg.exec()
-    ui_lang = dlg.ui_language()
-    set_language(ui_lang)
-    settings.save({
-        "ui_lang": ui_lang,
-        "target_lang": dlg.target_language(),
-        "source_lang": dlg.source_language_default(),
-    })

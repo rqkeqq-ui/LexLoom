@@ -26,6 +26,13 @@ class WorkshopDetails:
     time_updated: int = 0
     preview_url: str = ""
     result_ok: bool = False
+    time_created: int = 0
+    views: int | None = None
+    subscriptions: int | None = None
+    favorites: int | None = None
+    visibility: int | None = None
+    app_id: str = ""
+    creator: str = ""
 
 
 def workshop_page_url(mod_id: str) -> str:
@@ -50,14 +57,28 @@ def fetch_details(item_ids: list[str], timeout: float = 10.0) -> dict[str, Works
     except Exception:
         return {}
     out: dict[str, WorkshopDetails] = {}
-    for item in payload.get("response", {}).get("publishedfiledetails", []):
+    requested = set(map(str,item_ids))
+    response = payload.get("response") if isinstance(payload,dict) else None
+    if not isinstance(response,dict) or not isinstance(response.get("publishedfiledetails"),list):
+        return {}
+    for item in response["publishedfiledetails"]:
+        if not isinstance(item,dict) or str(item.get("publishedfileid")) not in requested:
+            continue
         item_id = str(item.get("publishedfileid", ""))
         ok = item.get("result") == 1
+        def count(key):
+            value = item.get(key)
+            return int(value) if ok and str(value).isdecimal() else None
         out[item_id] = WorkshopDetails(
             item_id=item_id,
             title=item.get("title", "") if ok else "",
-            time_updated=int(item.get("time_updated", 0) or 0),
+            time_updated=count('time_updated') or 0,
+            app_id=str(item.get('consumer_app_id') or ''),
+            creator=str(item.get('creator') or '') if ok else '',
             preview_url=item.get("preview_url", "") if ok else "",
             result_ok=ok,
+            time_created=count('time_created') or 0, views=count('views'),
+            subscriptions=count('subscriptions'), favorites=count('favorited'),
+            visibility=count('visibility'),
         )
     return out

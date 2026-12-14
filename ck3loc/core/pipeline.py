@@ -130,17 +130,46 @@ def estimate(
     return est
 
 
+def preview_prompts(ctx: ProjectContext, rows: list[dict], provider: str, size: int) -> list[str]:
+    """Render outbound batches without instantiating a credentialed provider."""
+    from .instructions import read
+    from ck3loc.providers.llm import _SYSTEM, _build_user_prompt
+
+    if provider not in ('openai','claude','chatgpt'):
+        return []
+    project = ctx.project
+    pair = project['source_lang'],project['target_lang']
+    terms = load_glossary(ctx.conn,project['mod_id'],*pair)
+    guidance = read(ctx.conn,ctx.project_id)
+    pending = [row for row in rows if not row.get('reuse')]
+    result = []
+    for start in range(0,len(pending),size):
+        batch = pending[start:start+size]
+        glossary = relevant_glossary(terms,[row['source'] for row in batch])
+        values = [(protect(r['source']).text,key_type(r['key'])) for r in batch]
+        included = [(text,kind) for text,kind in values if not nothing_to_translate(text)]
+        if not included:
+            continue
+        texts, kinds = zip(*included)
+        if provider == 'chatgpt':
+            from ck3loc.providers.chatgpt import ChatGPTProvider
+            result.append(ChatGPTProvider.prompt(texts,*pair,glossary,kinds,guidance))
+        else:
+            result.append(_SYSTEM+'\n\n'+_build_user_prompt(texts,*pair,glossary,kinds,guidance))
+    return result
+
+
 def translate_rows(
     ctx: ProjectContext,
     rows: list[dict],
     provider,
-    progress_cb=None,
+    progress_cb=None, metrics_cb=None,
     vanilla_lookup: dict[str, str] | None = None,
     *, cancellation: CancellationToken | None = None,
     job_id: str | None = None, retranslate: bool = False,
     use_vanilla: bool = True, use_memory: bool = True,
     allow_service_memory: bool | None = None, rows_per_request: int | None = None,
-    workers: int = 1, request_pause: float = 0.0,
+    workers: int = 1, request_pause: float = 0.0, before_request=None, live_rows=None,
 ) -> TranslateStats:
     """Translate into a durable draft; active units change only after Apply.
 
@@ -158,6 +187,8 @@ def translate_rows(
     request_pause = float(request_pause)
     cancellation = cancellation or CancellationToken()
     stats = TranslateStats(total=len(rows))
+    from . import instructions
+    guidance = instructions.read(ctx.conn,ctx.project_id) if provider.info.name in ('openai','claude','chatgpt') else ''
     source_lang = ctx.project["source_lang"]
     target_lang = ctx.project["target_lang"]
     mod_id = ctx.project["mod_id"]
@@ -175,7 +206,18 @@ def translate_rows(
     if not job or job['project_id'] != ctx.project_id or job['state'] == 'discarded':
         raise ValueError('Invalid or discarded translation job')
     stats.job_id = job_id
+    import json
+    original = json.loads(job['options'] or '{}')
+    for field in ('service_ref', 'base_url'):
+        if field in original:
+            options[field] = original[field]
+    if original.get('queue_mode'):
+        options.update(queue_mode=original['queue_mode'],revision=original.get('revision',''))
     options['account'] = getattr(provider, 'registration', '')
+    if getattr(provider,'options',{}).get('web_pack'):
+        options['web_pack'] = True
+    if getattr(provider,'options',{}).get('response_tokens'):
+        options['response_tokens'] = provider.options['response_tokens']
     from .jobs import encode
     ctx.conn.execute("UPDATE translation_jobs SET state='running',provider=?,model=?,options=? WHERE id=?",
                      (provider.info.name, model, encode(options), job_id))
@@ -193,6 +235,15 @@ def translate_rows(
                      model=saved_model, method=method)
 
     pending: list[dict] = []
+    sources = ctx.source_values
+    reasons = {}
+
+    def record_errors():
+        ctx.conn.executemany("UPDATE job_results SET error=? WHERE job_id=? AND key=? "
+                             "AND target_text IS NULL AND applied=0",
+                             [(message,job_id,key) for key,message in reasons.items()])
+        reasons.clear()
+
     for row in rows:
         key, text = row["key"], row["source"]
         if cancellation.cancelled:
@@ -202,8 +253,9 @@ def translate_rows(
         current_unit = ctx.conn.execute('SELECT * FROM translation_units WHERE project_id=? AND key=?',
                                         (ctx.project_id, key)).fetchone()
         if (key not in registered or registered[key]['source_text'] != text
-                or ctx.source_values.get(key) != text
+                or sources.get(key) != text
                 or registered[key]['baseline'] != unit_value(current_unit)):
+            reasons[key] = 'Исходник или перевод изменился'
             stats.failed.append((key, 'Source changed; export or plan this key again'))
             continue
         # Подстановка, равная текущему переводу строки, ничего не меняет (например, тот же
@@ -234,14 +286,28 @@ def translate_rows(
             except ValueError:
                 pass
         pending.append(row)
+    record_errors()
     ctx.conn.commit()
 
     done = stats.from_vanilla + stats.from_memory + len(completed)
-    if progress_cb:
-        progress_cb(done, stats.total)
+    from threading import Lock
+    requests = 0
+    counter_lock = Lock()
+
+    def notify():
+        if metrics_cb:
+            metrics_cb(requests, stats.translated + len(completed), len(stats.failed))
+        if progress_cb:
+            progress_cb(done, stats.total)
+
+    notify()
 
     batch_size = min(rows_per_request or getattr(provider, 'batch_size', 40), getattr(provider, 'batch_size', 40))
-    batches = [pending[i:i + batch_size] for i in range(0, len(pending), batch_size)]
+    if options.get('web_pack'):
+        from ck3loc.providers import web_pack
+        batches = list(web_pack.batches(pending,batch_size,lambda row:row['source'],provider=provider.info.name))
+    else:
+        batches = [pending[i:i + batch_size] for i in range(0, len(pending), batch_size)]
 
     def send(batch, protected, terms):
         """Один запрос к переводчику; в него уходят только строки, которые есть что переводить.
@@ -252,9 +318,15 @@ def translate_rows(
         positions = [i for i, p in enumerate(protected) if not nothing_to_translate(p.text)]
         if not positions:
             return [p.text for p in protected]
+        nonlocal requests
+        with counter_lock:
+            if before_request is not None:
+                before_request()
+            requests += 1
         results = provider.translate_batch(
             [protected[i].text for i in positions], source_lang, target_lang,
             glossary=terms, context_types=[key_type(batch[i]["key"]) for i in positions],
+            **({'guidance': guidance} if guidance else {}),
         )
         if len(results) != len(positions) or any(not isinstance(t, str) for t in results):
             raise ProviderIncomplete('Incomplete batch: translation count does not match request')
@@ -272,19 +344,24 @@ def translate_rows(
         (строки, защищённые, переводы или None, ошибка или None).
         """
         batch, protected, terms = item
+        if cancellation.cancelled:
+            return []
         try:
             return [(batch, protected, send(batch, protected, terms), None)]
         except ProviderIncomplete as exc:
             if len(batch) <= 1:
                 return [(batch, protected, None, exc)]
             middle = len(batch) // 2
-            return (request((batch[:middle], protected[:middle], terms))
-                    + request((batch[middle:], protected[middle:], terms)))
+            first = request((batch[:middle], protected[:middle], terms))
+            if any(isinstance(chunk[3],ProviderPaused) for chunk in first):
+                return first
+            return first + request((batch[middle:], protected[middle:], terms))
         except Exception as exc:  # noqa: BLE001 — ошибка провайдера не роняет очередь
             return [(batch, protected, None, exc)]
 
     def save_batch(batch, protected, results):
         for r, prot, translated in zip(batch, protected, results):
+            reasons[r['key']] = 'Перевод не прошёл проверку текста или игровых кодов'
             target, problems = restore(translated, prot.mapping)
             if problems:
                 stats.failed.append((r["key"], "; ".join(problems)))
@@ -298,10 +375,14 @@ def translate_rows(
             except ValueError as exc:
                 stats.failed.append((r['key'], str(exc)))
                 continue
+            reasons.pop(r['key'], None)
+            if live_rows:
+                wave_results[r['key']] = target
             stats.from_api += 1
 
     # Запросы идут волнами по `workers` одновременно; ответы сохраняются здесь,
     # в потоке задания. Остановка и пауза между запросами — между волнами.
+    recent = []
     for wave_start in range(0, len(batches), workers):
         if cancellation.cancelled:
             break
@@ -310,6 +391,11 @@ def translate_rows(
         wave = [(batch, [protect(r["source"]) for r in batch],
                  relevant_glossary(glossary, [r["source"] for r in batch]))
                 for batch in batches[wave_start:wave_start + workers]]
+        if live_rows:
+            wave_results = {}
+            active = [dict(key=r['key'], source=r['source'], status='Переводится', selectable=False)
+                      for batch, _, _ in wave for r in batch[:12]][:12]
+            live_rows(active + recent[:12])
         if len(wave) == 1:
             outcomes = [request(wave[0])]
         else:
@@ -321,17 +407,26 @@ def translate_rows(
                 if error is None:
                     save_batch(sub_batch, sub_protected, results)
                 elif isinstance(error, ProviderPaused):
+                    reasons.update((r['key'],'Сервис приостановил запросы') for r in sub_batch)
                     stats.state = 'paused'
                     stats.failed.append((sub_batch[0]['key'], str(error)))
                     paused = True
                 else:
+                    reasons.update((r['key'],'Неполный ответ' if isinstance(error,ProviderIncomplete)
+                                    else 'Ошибка запроса к сервису') for r in sub_batch)
                     stats.failed.extend((r["key"], str(error)) for r in sub_batch)
             # Строки разобранного батча считаем всегда, даже если он упал:
             # иначе полоса прогресса замирает на нуле при первой же ошибке.
             done += len(batch)
-            if progress_cb:
-                progress_cb(done, stats.total)
+            notify()
+        record_errors()
         ctx.conn.commit()
+        if live_rows:
+            recent = []
+            for item in active:
+                target = wave_results.get(item['key'], '')
+                recent.append(dict(item, after=target or '', status='Готово' if target else 'Не переведено'))
+            live_rows(recent)
         if paused:
             break
     if cancellation.cancelled:

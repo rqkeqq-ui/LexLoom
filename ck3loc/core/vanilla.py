@@ -4,21 +4,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import settings
+from .installations import Installation, find_installations
 from .locparser import LocFile
 from .scanner import DEFAULT_LANGUAGES
-from .steam import find_steam_root, steam_libraries
+from .steam import find_steam_root
 
 
 def find_ck3_game_dir(steam_root: Path | None = None) -> Path | None:
     """Папка game установленной CK3 (…/common/Crusader Kings III/game)."""
+    config = settings.load()
     root = steam_root or find_steam_root()
-    if root is None:
-        return None
-    for lib in steam_libraries(root):
-        cand = lib / "steamapps" / "common" / "Crusader Kings III" / "game"
-        if (cand / "localization").is_dir():
-            return cand
-    return None
+    roots = find_installations(root, config['games_path'],
+                               config['game_install_paths']).get('ck3', Installation()).roots
+    return next((path for path in roots if (path / 'localization').is_dir()), None)
 
 
 def game_languages(game_dir: Path | None = None) -> list[str]:

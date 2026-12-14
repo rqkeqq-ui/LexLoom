@@ -15,6 +15,7 @@ tests/fixtures/real/
 /AGENTS.md
 /CLAUDE.md
 /CK3-Localization-Manager-Spec.md
+/idea.md
 /Start *.bat
 .env
 .env.*
@@ -48,3 +49,7 @@ Thumbs.db
 
 # Terminology datasets are distributed through Workshop only.
 /ck3loc/data/
+
+# Local research
+research_notes/
+reports/

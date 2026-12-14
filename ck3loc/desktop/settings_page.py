@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -100,6 +101,17 @@ class SettingsPage(QWidget):
             "обновлении, приложение восстановит из базы. Патч-мод переживает "
             "обновления, но требует места в плейсете."))
         v.addWidget(card)
+
+        extra = Card("Дополнительные указания для нейросети")
+        self.guidance = QPlainTextEdit()
+        self.guidance.setMaximumHeight(100)
+        self.guidance.setPlainText(cfg.get('llm_instructions',''))
+        self.guidance.setPlaceholderText("Стиль, обращение, род повествования. Только для LLM и выгрузки.")
+        extra.add(self.guidance)
+        save_guidance = QPushButton("Сохранить общие указания")
+        save_guidance.clicked.connect(lambda: settings.set_value('llm_instructions',self.guidance.toPlainText().strip()))
+        extra.add(save_guidance)
+        v.addWidget(extra)
 
         # --- моды-русификаторы ---
         prov = Card("Моды-русификаторы")
@@ -456,7 +468,7 @@ class SettingsPage(QWidget):
     def load_models(self, sync: bool = False):
         url = self.openai_url.text().strip()
         settings.set_value("openai_base_url", url)
-        key = get_api_key("openai")
+        key = get_api_key("openai", base_url=url)
 
         def done(models, error):
             self.btn_models.setEnabled(True)

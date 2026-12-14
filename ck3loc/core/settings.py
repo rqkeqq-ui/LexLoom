@@ -14,12 +14,18 @@ DEFAULTS: dict = {
     "source_lang": "english",
     "target_lang": "russian",
     "write_mode": "in_mod",       # in_mod | patch_mod
+    "date_format": "dmy",
+    "coverage_format": "numbers",
+    "split_patches": True,
     "build_mode": "auto",         # auto | full | delta
     "provider": "google_free",
     "local_mods_path": "",
     "skipped_update_version": "",
+    "check_updates_on_start": True,
     "steam_path": "",             # пусто — определять автоматически
-    "theme": "dark",              # dark | light
+    "games_path": "",
+    "game_install_paths": {},
+    "theme": "dark",              # dark | light | system
     "scan_on_start": True,
     "openai_base_url": "",
     "openai_model": "",
@@ -41,8 +47,9 @@ def _path() -> Path:
     return data_dir() / "settings.json"
 
 
-def load() -> dict:
+def load(*, default_covers: bool = False) -> dict:
     data = dict(DEFAULTS)
+    data["show_covers_in_list"] = default_covers
     p = _path()
     if p.exists():
         try:

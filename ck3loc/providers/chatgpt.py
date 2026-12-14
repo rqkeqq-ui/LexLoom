@@ -305,16 +305,20 @@ def login(registration: str = '', *, cancellation=None, timeout: float = 300) ->
         server.server_close()
 
 
-def access_token(registration: str = '') -> str:
+class SignInRequired(ProviderPaused):
+    """Local sign-in is missing or expired. No request was sent."""
+
+
+def access_token(registration: str = '', *, refresh: bool = True) -> str:
     account = selected_account(registration)
     registration = account['client_id']
     with registration_lock(registration):
         tokens = read_tokens(registration)
         if not tokens.get('access_token'):
-            raise ProviderPaused('ChatGPT session is signed out')
+            raise SignInRequired('ChatGPT session is signed out')
         if tokens.get('expires_at', 0) <= time.time() + 60:
-            if not tokens.get('refresh_token'):
-                raise ProviderPaused('ChatGPT sign-in is required')
+            if not refresh or not tokens.get('refresh_token'):
+                raise SignInRequired('ChatGPT sign-in is required')
             try:
                 with net.client(ISSUER, timeout=30) as client:
                     config = discovery(client)
@@ -359,15 +363,17 @@ def logout(registration: str = '') -> bool:
     return confirmed
 
 
-def models(registration: str = '') -> list[dict]:
+def models(registration: str = '', *, refresh: bool = True) -> list[dict]:
+    token = access_token(registration, refresh=refresh)
     try:
         with net.client(ISSUER, timeout=30) as client:
-            response = client.get(RESOURCE + '/models', headers={'Authorization': 'Bearer ' + access_token(registration)})
+            response = client.get(RESOURCE + '/models', headers={'Authorization': 'Bearer ' + token})
             if response.status_code != 200:
-                reason = server_error(response)
-                log_line('models', reason)
-                raise ProviderPaused(f'ChatGPT models unavailable ({reason})')
-            return [m for m in response.json().get('models', []) if m.get('visibility') == 'list']
+                raise ProviderPaused(f'ChatGPT models unavailable (HTTP {response.status_code})')
+            items = [m for m in response.json().get('models', []) if m.get('visibility') == 'list']
+            if any(token in str(m.get('slug', '')) for m in items):
+                raise ProviderPaused('Invalid model identifier')
+            return items
     except httpx.HTTPError as exc:
         raise ProviderPaused('ChatGPT model connection failed') from exc
 
@@ -383,12 +389,18 @@ class ChatGPTProvider(TranslationProvider):
         self.options['model'] = self.model
         self.cancellation = None
 
-    def translate_batch(self, texts, source_lang, target_lang, glossary=None, context_types=None):
-        if not self.model:
-            raise ProviderPaused('Select a ChatGPT model first')
+    @staticmethod
+    def prompt(texts, source_lang, target_lang, glossary=None, context_types=None, guidance=''):
         prompt = (f'Translate CK3 localization from {source_lang} to {target_lang}. Preserve protected markers '
                   'and literal backslash-n. Return ONLY a JSON array of strings in exactly the same order.\n'
                   + json.dumps({'glossary': glossary or [], 'types': context_types or [], 'texts': texts}, ensure_ascii=False))
+        from ck3loc.core.instructions import append
+        return append(prompt,guidance)
+
+    def translate_batch(self, texts, source_lang, target_lang, glossary=None, context_types=None, *, guidance=''):
+        if not self.model:
+            raise ProviderPaused('Select a ChatGPT model first')
+        prompt = self.prompt(texts,source_lang,target_lang,glossary,context_types,guidance)
         completed, chunks = False, []
         try:
             with net.client(RESOURCE, timeout=httpx.Timeout(90, connect=20)) as client:

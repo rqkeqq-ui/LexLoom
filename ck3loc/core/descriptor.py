@@ -13,6 +13,28 @@ from pathlib import Path
 _FIELD_RE = re.compile(r'^\s*([a-z_]+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*$', re.MULTILINE)
 
 
+def descriptor_path(mod_dir: Path) -> Path:
+    """Prefer descriptor.mod. Older Workshop uploads may use a named .mod."""
+    root = Path(mod_dir)
+    standard = root / 'descriptor.mod'
+    if standard.exists() or not root.name.isdecimal():
+        return standard
+    match = None
+    try:
+        for path in root.glob('*.mod'):
+            if (path.is_symlink() or not path.is_file() or path.stat().st_size > 1024*1024
+                    or path.resolve().parent != root.resolve()):
+                continue
+            fields = _FIELD_RE.findall(path.read_text(encoding='utf-8-sig',errors='replace'))
+            if [value for key,value in fields if key=='remote_file_id'] == [root.name]:
+                if match is not None:
+                    return standard
+                match = path
+    except (OSError,RuntimeError):
+        return standard
+    return match or standard
+
+
 @dataclass
 class Descriptor:
     name: str = ""
@@ -25,7 +47,7 @@ class Descriptor:
 
     @classmethod
     def load(cls, mod_dir: Path) -> "Descriptor":
-        p = Path(mod_dir) / "descriptor.mod"
+        p = descriptor_path(mod_dir)
         if not p.exists():
             return cls(exists=False)
         try:
@@ -55,6 +77,7 @@ def render_descriptor(
     supported_version: str,
     tags: list[str] | None = None,
     path: str | None = None,
+    dependencies: tuple[str, ...] = (),
 ) -> str:
     """Собрать текст descriptor.mod / .mod для патч-мода."""
     esc = lambda s: s.replace('"', '\\"')
@@ -66,6 +89,10 @@ def render_descriptor(
         lines.append("}")
     lines.append(f'name="{esc(name)}"')
     lines.append(f'supported_version="{esc(supported_version)}"')
+    if dependencies:
+        lines.append('dependencies={')
+        lines.extend(f'\t"{esc(item)}"' for item in dependencies)
+        lines.append('}')
     if path:
         lines.append(f'path="{esc(path)}"')
     return "\n".join(lines) + "\n"

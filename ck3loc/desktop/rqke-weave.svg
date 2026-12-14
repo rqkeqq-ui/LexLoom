@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="rqke-title">
+  <title id="rqke-title">rqke</title>
+  <defs>
+    <g id="rqke-weave-half" fill="none" stroke="#fff" stroke-width="6" stroke-linejoin="bevel">
+      <path d="M55 19 12 62v10l22 22h10l15-15"/>
+      <path d="M49 41 28 62v6l13 13 1-1M49 73l3-3V57"/>
+      <path d="M36 68l13 13m7 7 1 1v12l-8 8"/>
+    </g>
+  </defs>
+  <use href="#rqke-weave-half"/>
+  <use href="#rqke-weave-half" transform="translate(128 0) scale(-1 1)"/>
+  <path fill="#fff" d="m64 10 5 5-5 5-5-5zm0 32 6 10-6 10-6-10zm0 64 6 6-6 6-6-6z"/>
+</svg>

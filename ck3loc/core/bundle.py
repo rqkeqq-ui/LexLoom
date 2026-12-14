@@ -58,6 +58,16 @@ class ExportResult:
     unit_count: int
 
 
+def jsonl_line(row: dict, export_id: str, unit_id: str) -> str:
+    prot = protect(row["source"])
+    obj = {
+        'export_id': export_id, "id": unit_id, "key": row["key"], "type": key_type(row["key"]),
+        "source": prot.text, "tokens": prot.mapping, "target": "",
+        "current_target": protect_with(row.get('current_target', ''), prot.mapping),
+    }
+    return json.dumps(obj, ensure_ascii=False)
+
+
 def export_jsonl(
     conn,
     project_id: int,
@@ -76,19 +86,7 @@ def export_jsonl(
     reg_rows = []
     for i, row in enumerate(rows, start=1 + offset):
         unit_id = f"u{i:04d}"
-        prot = protect(row["source"])
-        obj = {
-            'export_id': export_id,
-            "id": unit_id,
-            "key": row["key"],
-            "type": key_type(row["key"]),
-            "source": prot.text,
-            "tokens": prot.mapping,
-            "target": "",
-            # Прежний перевод — в тех же маркерах, что и исходник.
-            'current_target': protect_with(row.get('current_target', ''), prot.mapping),
-        }
-        lines.append(json.dumps(obj, ensure_ascii=False))
+        lines.append(jsonl_line(row,export_id,unit_id))
         reg_rows.append(
             (export_id, unit_id, row["key"], row["source"],
              semantic_hash(row["source"]))
@@ -109,6 +107,8 @@ def export_jsonl(
         glossary_block=glossary_block,
     )
     prompt_path = out_path.with_suffix(".prompt.txt")
+    from . import instructions
+    prompt = instructions.append(prompt, instructions.read(conn, project_id))
     prompt_path.write_text(prompt, encoding="utf-8")
 
     conn.execute(

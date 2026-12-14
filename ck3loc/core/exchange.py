@@ -8,9 +8,10 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import instructions
 from .bundle import ImportReport, ImportedUnit, RejectedUnit, PROMPT_TEMPLATE, export_jsonl, import_jsonl
 from .glossary_seed import load_glossary, relevant_glossary
-from .jobs import create_job, encode, stage_result, unit_value
+from .jobs import encode, insert_job, stage_result, unit_value
 from .locparser import LocFile, build_new_file
 from .ops import rows_to_translate
 from .scanner import semantic_hash
@@ -38,6 +39,7 @@ class ExportPlan:
     root: Path
     source_lang: str
     target_lang: str
+    guidance: str = ''
 
     @property
     def unit_count(self) -> int:
@@ -77,10 +79,18 @@ def plan_export(ctx, root: Path, fmt: str = 'jsonl', what: str = 'outdated',
             path = root / (name + '.' + fmt)
         parts.append(ExportPart(path, items))
     return ExportPlan(uuid.uuid4().hex, ctx.project_id, fmt, parts, root,
-                      ctx.project['source_lang'], ctx.project['target_lang'])
+                      ctx.project['source_lang'], ctx.project['target_lang'],
+                      instructions.read(ctx.conn,ctx.project_id))
+
+
+def yml_payload(rows: list[dict], target_lang: str, export_id: str) -> bytes:
+    data = build_new_file(target_lang, [(r['key'], r['current_target'] or r['source']) for r in rows])
+    return data[:3] + f'# ck3loc-export: {export_id}\r\n'.encode() + data[3:]
 
 
 def write_export(ctx, plan: ExportPlan) -> list[Path]:
+    if plan.guidance != instructions.read(ctx.conn,ctx.project_id):
+        raise ValueError('Instructions changed after export preview')
     if plan.project_id != ctx.project_id:
         raise ValueError('Export belongs to another project')
     if not plan.parts:
@@ -107,8 +117,7 @@ def write_export(ctx, plan: ExportPlan) -> list[Path]:
                          plan.target_lang, export_id=plan.export_id, offset=offset)
         else:
             part.path.parent.mkdir(parents=True, exist_ok=True)
-            data = build_new_file(plan.target_lang, [(r['key'], r['current_target'] or r['source']) for r in part.rows])
-            part.path.write_bytes(data[:3] + f'# ck3loc-export: {plan.export_id}\r\n'.encode() + data[3:])
+            part.path.write_bytes(yml_payload(part.rows, plan.target_lang, plan.export_id))
             ctx.conn.execute('INSERT OR IGNORE INTO exports VALUES (?,?,?,?,?)',
                              (plan.export_id, ctx.project_id, 'yml', _now(), plan.unit_count))
             ctx.conn.executemany('''INSERT INTO export_units
@@ -127,7 +136,7 @@ def write_export(ctx, plan: ExportPlan) -> list[Path]:
             prompt = (f'Translate only target text in {plan.fmt.upper()}; preserve all keys, IDs, '
                       'source text, token metadata and CK3 codes. Return the entire file.\n'
                       f'{plan.source_lang} → {plan.target_lang}\n' + '\n'.join(f'{s} → {t}' for s, t in relevant))
-        part.path.with_suffix('.prompt.txt').write_text(prompt, encoding='utf-8')
+        part.path.with_suffix('.prompt.txt').write_text(instructions.append(prompt,plan.guidance), encoding='utf-8')
         offset += len(part.rows)
     manifest = {'export_id': plan.export_id, 'project_id': plan.project_id,
                 'mod_id': ctx.project['mod_id'], 'source_lang': plan.source_lang,
@@ -221,6 +230,13 @@ def import_external_xliff(ctx, path: Path) -> ImportReport:
 
 
 def import_files(ctx, paths: list[Path], export_id: str | None = None) -> ImportReport:
+    if any(path.suffix.lower() in ARCHIVES for path in paths):
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix='lexloom-import-') as tmp:
+            files, errors = expand_archives(paths,Path(tmp))
+            if errors or not files:
+                return ImportReport(fatal=' · '.join(errors) or 'В архиве нет файлов перевода')
+            return import_files(ctx,files,export_id)
     result = ImportReport()
     accepted = {}
     conflicts = set()
@@ -269,13 +285,26 @@ def import_files(ctx, paths: list[Path], export_id: str | None = None) -> Import
 
 
 def stage_import(ctx, report: ImportReport, provider: str | None = None) -> str:
-    if not report.ok:
-        raise ValueError(report.fatal)
+    if not report.ok or not report.accepted:
+        raise ValueError(report.fatal or 'No valid translations')
     provider = provider or ('external_llm' if report.export_id else 'unknown')
-    rows = [{'key': r.key, 'source': ctx.source_values[r.key]} for r in report.accepted]
-    job_id = create_job(ctx, rows, provider, options={'export_id': report.export_id,
-        'unit_exports': report.unit_exports})
+    sources = ctx.source_values
+    rows = [{'key': r.key, 'source': sources[r.key]} for r in report.accepted]
+    options = {'export_id': report.export_id, 'unit_exports': report.unit_exports}
+    expected = {r.key: (sources[r.key], r.target) for r in report.accepted}
     with ctx.conn:
+        if not ctx.conn.in_transaction:
+            ctx.conn.execute('BEGIN IMMEDIATE')
+        # A retry after losing the response should reopen the same draft. Check
+        # the actual rows too, as the user may have corrected a previous return.
+        for job in ctx.conn.execute('''SELECT id FROM translation_jobs
+                WHERE project_id=? AND state='draft' AND provider=? AND options=?''',
+                (ctx.project_id, provider, encode(options))):
+            previous = ctx.conn.execute('''SELECT key, source_text, target_text FROM job_results
+                    WHERE job_id=?''', (job['id'],))
+            if {r['key']: (r['source_text'], r['target_text']) for r in previous} == expected:
+                return job['id']
+        job_id = insert_job(ctx, rows, provider, options=options)
         for item in report.accepted:
             export_ids = report.unit_exports.get(item.key, [report.export_id] if report.export_id else [])
             for task in export_ids:
@@ -424,9 +453,13 @@ def _slug(text: str) -> str:
     return (cleaned or 'mod')[:60]
 
 
+def package_names(name: str, count: int) -> list[str]:
+    return [f'{name}.zip'] if count == 1 else [f'{name}_{i}_of_{count}.zip' for i in range(1, count + 1)]
+
+
 def write_package(items: list[tuple], out_dir: Path, fmt: str = 'jsonl', archives: int | None = None,
                   name: str = 'ck3loc_task', *, rows_per_archive: int | None = None,
-                  chars_per_archive: int | None = None) -> PackageResult:
+                  chars_per_archive: int | None = None, single_folder: str = '') -> PackageResult:
     """items: [(ctx, rows)] — строки rows_to_translate каждого проекта.
 
     Создаёт name.zip (или name_1_of_N.zip …) и рядом name_PROMPT.txt. Каждый
@@ -439,6 +472,8 @@ def write_package(items: list[tuple], out_dir: Path, fmt: str = 'jsonl', archive
     if fmt not in FORMATS:
         raise ValueError('Unsupported export format')
     items = [(ctx, rows) for ctx, rows in items if rows]
+    if single_folder and (len(items)!=1 or _slug(single_folder)!=single_folder):
+        raise ValueError('Invalid single-project folder')
     total = sum(len(rows) for _ctx, rows in items)
     lengths = [len(r['source']) for _ctx, rows in items for r in rows] if chars_per_archive is not None else None
     sizes = package_sizes(total, archives, rows_per_archive, chars_per_archive=chars_per_archive, lengths=lengths)
@@ -447,7 +482,7 @@ def write_package(items: list[tuple], out_dir: Path, fmt: str = 'jsonl', archive
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     count = len(sizes)
-    names = [f'{name}.zip'] if count == 1 else [f'{name}_{i}_of_{count}.zip' for i in range(1, count + 1)]
+    names = package_names(name,count)
     archive_paths = [out_dir / n for n in names]
     prompt_path = out_dir / f'{name}_PROMPT.txt'
     if any(p.exists() for p in archive_paths + [prompt_path]):
@@ -468,6 +503,7 @@ def write_package(items: list[tuple], out_dir: Path, fmt: str = 'jsonl', archive
                 room = sizes[archive]
 
     glossary_terms: dict[str, str] = {}
+    guidance = {}
     texts = []
     pairs = set()
     written = []
@@ -478,10 +514,12 @@ def write_package(items: list[tuple], out_dir: Path, fmt: str = 'jsonl', archive
                 with zipfile.ZipFile(archive_paths[index], 'w', zipfile.ZIP_DEFLATED) as zf:
                     written.append(archive_paths[index])
                     for number, (ctx, rows) in enumerate(segment, 1):
-                        folder = f"{_slug(ctx.scan.name)}_{ctx.project_id}"
+                        folder = single_folder or f"{_slug(ctx.scan.name)}_{ctx.project_id}"
                         root = temp / f'a{index}' / f'{folder}_{number}'
                         plan = plan_export(ctx, root, fmt, 'selected', {r['key'] for r in rows}, None)
                         write_export(ctx, plan)
+                        if plan.guidance:
+                            guidance[folder] = plan.guidance
                         ctx.conn.execute('INSERT INTO export_packages VALUES (?,?,?)',
                                          (name, index + 1, plan.export_id))
                         ctx.conn.commit()
@@ -500,6 +538,13 @@ def write_package(items: list[tuple], out_dir: Path, fmt: str = 'jsonl', archive
         for path in written:
             path.unlink(missing_ok=True)
         raise
+    prompt = package_prompt(names,fmt,pairs,glossary_terms,texts,guidance)
+    prompt_path.write_text(prompt, encoding='utf-8')
+    return PackageResult(archive_paths, prompt_path, total, sizes)
+
+
+def package_prompt(names, fmt, pairs, glossary_terms, texts, guidance) -> str:
+    count = len(names)
     relevant = relevant_glossary(sorted(glossary_terms.items()), texts, limit=120, max_chars=9000)
     source = ', '.join(sorted({s for s, _t in pairs}))
     target = ', '.join(sorted({t for _s, t in pairs}))
@@ -508,10 +553,12 @@ def write_package(items: list[tuple], out_dir: Path, fmt: str = 'jsonl', archive
                      'обрабатывай их по одному, правила одинаковые.')
     format_name, format_rules = FORMAT_RULES[fmt]
     glossary_block = ('\nГлоссарий:\n' + '\n'.join(f'  {s} → {t}' for s, t in relevant) + '\n') if relevant else ''
-    prompt_path.write_text(PACKAGE_PROMPT.format(source_lang=source, target_lang=target, archives_line=archives_line,
+    prompt = PACKAGE_PROMPT.format(source_lang=source, target_lang=target, archives_line=archives_line,
                                                  format_name=format_name, format_rules=format_rules,
-                                                 glossary_block=glossary_block), encoding='utf-8')
-    return PackageResult(archive_paths, prompt_path, total, sizes)
+                                                 glossary_block=glossary_block)
+    for folder, text in guidance.items():
+        prompt = instructions.append(prompt, f'Только для файлов папки {folder}/\n{text}')
+    return prompt
 
 
 def package_progress(conn, export_ids) -> list[tuple[str, int, int, int]]:

@@ -6,11 +6,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sqlite3
 from pathlib import Path
 
 SCHEMA_VERSION = 4
+# Independent branch. Never run the v4 bootstrap/migrations on this database.
+# Fingerprint of all explicit DDL in tests/fixtures/synthetic/known_v5.sql.
+_V5_DDL = "b0e94ece366ab9460eb609a5fd3efc1bfc9ce4400da230c0098b55e6995d22af"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -226,16 +230,48 @@ def backups_dir() -> Path:
     return d
 
 
-def connect(db_path: Path | None = None) -> sqlite3.Connection:
-    path = db_path or (data_dir() / "ck3loc.sqlite3")
+def database_path(game: str = "ck3") -> Path:
+    from .profiles import profile
+
+    game_id = profile(game).id
+    root = data_dir()
+    if game_id != "ck3":
+        root = root / "games" / game_id
+    return root / "ck3loc.sqlite3"
+
+
+def connect(db_path: Path | None = None, *, game: str = "ck3") -> sqlite3.Connection:
+    if db_path is not None and game != "ck3":
+        raise ValueError("Cannot override a game database path")
+    path = db_path or database_path(game)
+    if db_path is None:
+        path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA foreign_keys=ON")
+    try:
+        _prepare(conn, path)
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
+def _prepare(conn: sqlite3.Connection, path: Path) -> None:
     has_meta = conn.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone()
     version = None
     if has_meta:
         version = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        if version and version[0] == "5":
+            ddl = sorted(tuple(r) for r in conn.execute(
+                "SELECT type,name,sql FROM sqlite_schema "
+                "WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL"
+            ))
+            if hashlib.sha256(repr(ddl).encode()).hexdigest() != _V5_DDL:
+                raise RuntimeError("Unsupported database schema 5 (unknown structure)")
+            conn.execute("PRAGMA foreign_keys=ON")
+            return
+        if version and int(version[0]) > SCHEMA_VERSION:
+            raise RuntimeError(f"Unsupported database schema {version[0]}")
         if version and int(version[0]) < SCHEMA_VERSION:
             backup_path = path.with_name(path.name + f'.v{version[0]}.bak')
             if not backup_path.exists():
@@ -244,10 +280,11 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
                     conn.backup(backup)
                 finally:
                     backup.close()
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(SCHEMA)
     # Миграция проходит по всем строкам памяти переводов — на больших базах
     # это доли секунды на каждое подключение, поэтому только при смене версии.
     if not version or int(version[0]) < SCHEMA_VERSION:
         _migrate(conn)
     conn.commit()
-    return conn

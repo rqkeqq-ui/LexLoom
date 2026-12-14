@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -45,12 +46,20 @@ CK3_LANG_TITLES = {
 class FirstRunDialog(QDialog):
     def __init__(self, ck3_languages: list[str] | None = None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("CK3 Localization Manager")
+        self.setWindowTitle("LexLoom — Paradox Localization Manager")
         self.resize(720, 520)
         self._target_touched = False
 
         v = QVBoxLayout(self)
         v.setSpacing(14)
+        from ck3loc.core.profiles import PROFILES
+
+        self.games = QComboBox()
+        self.games.setAccessibleName(tr("Выберите игру"))
+        for game in PROFILES.values():
+            self.games.addItem(game.name,game.id)
+        v.addWidget(QLabel(tr("Выберите игру")))
+        v.addWidget(self.games)
 
         title = QLabel("Выберите языки")
         title.setProperty("role", "h1")
