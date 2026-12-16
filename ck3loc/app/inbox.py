@@ -26,7 +26,7 @@ def pending(library, offset=0, limit=50):
                     (scope,time.time()-TTL,limit+1,offset)):
                 data = json.loads(raw)
                 rows.append(dict(id=token,created_at=datetime.fromtimestamp(created).isoformat(),
-                                 changes=len(data['rows']),count=data['total'],provider='external_llm'))
+                                 changes=len(data['rows'])+data.get('local',0),count=data['total']+data.get('local',0),provider='external_llm'))
     return dict(game=library.profile.id,rows=rows[:limit],more=len(rows)>limit)
 
 
@@ -46,6 +46,8 @@ def _check_row(row, proposed):
 
 
 def submit(library, plan_id: str, offset: int, rows: list[dict], *, delegation=None) -> dict:
+    if not rows and offset:
+        raise ValueError('Expected offset zero')
     return submit_indexed(library, plan_id, dict(enumerate(rows, offset)), delegation=delegation)
 
 
@@ -57,14 +59,16 @@ def submit_indexed(library, plan_id: str, rows: dict[int, dict], *, delegation=N
             raise PermissionError('Different assignment')
         delegation.check(library)
     config = saved['args']
-    if (config['provider']!='external_llm'
-            or config.get('use_memory',True) or config.get('use_vanilla')):
-        raise ValueError('Нужен план для внешней LLM без автоподстановок')
-    if not rows or min(rows) < 0:
+    if config['provider']!='external_llm':
+        raise ValueError('Нужен план для внешней LLM')
+    if rows and min(rows) < 0:
         raise ValueError('Неверные границы ответа')
-    offset = min(rows)
-    length = max(rows) - offset + 1
+    offset = min(rows, default=0)
+    length = max(rows, default=-1) - offset + 1
     page = preview_rows(library,plan_id,offset,length)
+    if not rows:
+        if page['total'] or not page['reused']:
+            raise ValueError('Expected a complete local plan')
     if len(page['rows']) != length:
         raise ValueError('Неверные границы ответа')
     for pos, proposed in rows.items():
@@ -78,7 +82,7 @@ def submit_indexed(library, plan_id: str, rows: dict[int, dict], *, delegation=N
         if not parent or parent[0]<=time.time()-TTL:
             raise ValueError('План истёк')
         item = con.execute('SELECT kind,payload FROM objects WHERE id=? AND scope=?',(token,scope)).fetchone()
-        data = json.loads(item[1]) if item else dict(plan_id=plan_id,total=page['total'],rows={})
+        data = json.loads(item[1]) if item else dict(plan_id=plan_id,total=page['total'],local=page['reused'],rows={})
         for i,row in rows.items():
             existing = data['rows'].get(str(i))
             if existing!=row and (existing or item and item[0]!='inbox'):
@@ -93,14 +97,24 @@ def submit_indexed(library, plan_id: str, rows: dict[int, dict], *, delegation=N
 
 def inspect(library, token):
     data = _object(library,'inbox',token=token)
-    plan = preview_rows(library,data['plan_id'],0,data['total'])
+    # Agent offsets refer only to outbound rows. Rebuild the full review in
+    # project order, using local proposals exclusively from the verified plan.
+    total = data['total'] + data.get('local',0)
+    plan = preview_rows(library,data['plan_id'],0,total,include_reused=True)
+    if plan['total'] != total:
+        raise ValueError('Refresh plan')
     rows = []
-    for pos in sorted(map(int,data['rows'])):
-        source = plan['rows'][pos]
-        proposed = data['rows'][str(pos)]
-        _check_row(source,proposed)
-        rows.append(dict(source,proposed=proposed['target']))
-    return rows, data
+    offset = 0
+    for source in plan['rows']:
+        if source['route'] in ('glossary','memory','vanilla'):
+            rows.append(source)
+            continue
+        proposed = data['rows'].get(str(offset))
+        offset += 1
+        if proposed:
+            _check_row(source,proposed)
+            rows.append(dict(source,proposed=proposed['target']))
+    return rows, dict(data,total=total,outbound=data['total'])
 
 
 @dataclass(frozen=True)
@@ -125,7 +139,9 @@ def stage(library, receipt: str, proposals: list[dict]) -> list[str]:
         con.execute('BEGIN IMMEDIATE')
         current = con.execute("SELECT payload FROM objects WHERE id=? AND scope=? AND kind='inbox' AND created>?",
                               (receipt,scope,time.time()-TTL)).fetchone()
-        if not current or json.loads(current[0])!=data:
+        original = dict(data)
+        original['total'] = original.pop('outbound')
+        if not current or json.loads(current[0])!=original:
             raise ValueError('Обновите список входящих')
         for mid, group in groups.items():
             if mid not in mods:
@@ -145,7 +161,11 @@ def stage(library, receipt: str, proposals: list[dict]) -> list[str]:
                                                        'external_llm',options=options)
                 with ctx.conn:
                     for r in group:
-                        jobs.stage_result(ctx.conn,jid,r['key'],r['proposed'],'external_llm',kind='llm',method='mcp')
+                        if r['route'] in ('glossary','memory','vanilla'):
+                            jobs.stage_result(ctx.conn,jid,r['key'],r['proposed'],r['reuse_provider'],
+                                              kind=r['reuse_origin'],method=r['route'])
+                        else:
+                            jobs.stage_result(ctx.conn,jid,r['key'],r['proposed'],'external_llm',kind='llm',method='mcp')
                 drafts.append(jid)
         con.execute("UPDATE objects SET kind='accepted' WHERE id=? AND scope=?",(receipt,scope))
     return drafts

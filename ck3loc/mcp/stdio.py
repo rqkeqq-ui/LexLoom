@@ -206,6 +206,13 @@ def serve(library: Library, reader: TextIO, writer: TextIO, *, folder=None, stea
                         continue
                     data = execute(library, name, params.get("arguments", {}), client=client,
                                    delegation=delegation)
+                    if name == "translation_preview" and data["total"] > 1000:
+                        # Keep large local dictionaries out of the model context.
+                        # plan_rows pages are bound to the full plan digest.
+                        for project in data["projects"]:
+                            project["outbound_count"] = len(project.pop("keys"))
+                            project["reuse_count"] = len(project.pop("reused"))
+                        data["paged"] = True
                     if name == "profile_select":
                         if pending:
                             raise ValueError("Decision in progress")

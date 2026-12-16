@@ -17,6 +17,46 @@ Item {
     property string pinned: ""
     onPinnedChanged: notice=""
     property bool byName: false
+    property string numericField: "remaining"
+    readonly property string sortField: byName?"name":numericField
+    property bool ascending: byName
+    function sortBy(field) {
+        const keep = selected.id
+        const next = field===sortField ? !ascending : field==="name"
+        if(field!=="name") numericField=field
+        byName=field==="name"
+        ascending=next
+        const index=rows.findIndex(r=>r.id===keep)
+        if(index>=0) list.currentIndex=index
+        list.positionViewAtBeginning()
+    }
+    function ordered(source) {
+        const field=sortField, sign=ascending?1:-1
+        // Keep the existing order within ties as search results arrive.
+        return source.map((row,index)=>({row,index})).sort((a,b)=>{
+            const diff=field==="name"?a.row.name.localeCompare(b.row.name):
+                       (a.row[field]||0)-(b.row[field]||0)
+            return sign*diff || a.index-b.index
+        }).map(item=>item.row)
+    }
+    component SortHeader: AbstractButton {
+        required property string field
+        required property string caption
+        objectName:"hubSort_"+field
+        readonly property bool active: hub.sortField===field
+        hoverEnabled:true
+        Layout.preferredHeight:30
+        Accessible.name:caption
+        onClicked:hub.sortBy(field)
+        background:Rectangle { radius:5; color:parent.hovered||parent.visualFocus?ui.active:"transparent" }
+        contentItem:Label {
+            leftPadding:parent.field==="name"?10:0
+            horizontalAlignment:parent.field==="name"?Text.AlignLeft:Text.AlignHCenter
+            color:parent.active?ui.blue:ui.muted
+            text:parent.caption+(parent.active?(hub.ascending?" ↑":" ↓"):"")
+            fontSizeMode:Text.HorizontalFit; minimumPixelSize:10
+        }
+    }
     property string notice: ""
     readonly property var allRows: (s.hubRows||[]).concat(s.hubExtras||[])
     readonly property var searchable: rows.filter(r=>r.search_url && r.remaining)
@@ -31,7 +71,7 @@ Item {
     property var filtered: (scope.currentIndex===4?allRows:(s.hubRows||[])).filter(r=>
         (!query || (r.name+" "+r.id).toLowerCase().includes(query)) &&
         [r.remaining>0,r.translated===0,!!r.linked,r.matches.length>0,true][scope.currentIndex])
-    property var rows: byName?filtered.slice().sort((a,b)=>a.name.localeCompare(b.name)):filtered
+    property var rows: ordered(filtered)
     onRowsChanged: {
         if(!list || !pinned || !rows.length) return
         const n = rows.findIndex(r=>r.id===pinned)
@@ -125,7 +165,7 @@ Item {
             property bool uninstalledOnly:false
             property bool chosenOnly:false
             property var expanded:[]
-            readonly property var visibleGroups: (hub.byName?hub.s.hubRows.slice().sort((a,b)=>a.name.localeCompare(b.name)):hub.s.hubRows)
+            readonly property var visibleGroups: hub.ordered(hub.s.hubRows||[])
                 .filter(r=>(r.matches.length || r.checked || r.warning || r.remaining) && (!uninstalledOnly || !r.matches.some(subscribed))
                     && (!chosenOnly || r.matches.some(m=>available(m) && keys.includes(r.id+"/"+m.mod_id))))
             readonly property var groups: visibleGroups.filter(r=>r.matches.length)
@@ -289,29 +329,40 @@ Item {
                     readonly property var installed:info.matches.find(m=>m.installed)||info.matches.find(m=>selection.subscribed(m))
                     readonly property var best:info.matches.find(m=>m.recommended)
                     width:groupList.width-12; spacing:3
-                    AbstractButton {
-                        id:header
-                        objectName:"resultGroup_"+group.info.id
-                        width:parent.width; height:group.info.matches.length?78:58; hoverEnabled:true; padding:8
-                        enabled:group.info.matches.length>0; onClicked:selection.expandGroup(group.info.id)
-                        background:Rectangle { radius:8; color:header.hovered?ui.active:ui.ghost
-                            border.width:header.visualFocus?2:1
-                            border.color:group.chosen?ui.accent:group.installed?ui.green:group.info.own?"#b68b35":header.visualFocus?ui.accent:ui.borderColor }
-                        contentItem:Column {
-                            Label { width:parent.width; font.weight:Font.DemiBold
-                                text:(group.info.matches.length?(group.expanded?"⌄   ":"›   "):"")+(group.info.name||"")+"     "+group.info.matches.length+
-                                     (group.info.own?"     "+ui.t("Моя публикация"):"") }
-                            Label { width:parent.width; font.pixelSize:13
-                                visible:group.info.matches.length>0
-                                objectName:"resultStatus_"+group.info.id
-                                font.weight:Font.DemiBold
-                                color:group.chosen?ui.blue:group.installed?ui.green:ui.muted
-                                text:[group.chosen?ui.t("Выбрано")+"  "+group.chosen.mod_name:"",
-                                      group.installed?selection.installation(group.installed)+"  "+group.installed.mod_name:""].filter(Boolean).join("     ")||ui.t("Нет выбора") }
-                            Label { width:parent.width; color:group.best?ui.green:ui.muted; font.pixelSize:12
-                                text:group.info.warning || (group.best?group.best.mod_name+"    "+selection.detail(group.best):
-                                    group.installed?selection.describe(group.installed,true):group.chosen?selection.describe(group.chosen,true):
-                                    (group.info.matches.length?ui.t("Проверить совместимость"):hub.status(group.info))) }
+                    Row {
+                        width:parent.width; spacing:6
+                        AbstractButton {
+                            id:header
+                            objectName:"resultGroup_"+group.info.id
+                            width:parent.width-(resultOriginal.visible?resultOriginal.width+parent.spacing:0); height:group.info.matches.length?78:58; hoverEnabled:true; padding:8
+                            enabled:group.info.matches.length>0; onClicked:selection.expandGroup(group.info.id)
+                            background:Rectangle { radius:8; color:header.hovered?ui.active:ui.ghost
+                                border.width:header.visualFocus?2:1
+                                border.color:group.chosen?ui.accent:group.installed?ui.green:group.info.own?"#b68b35":header.visualFocus?ui.accent:ui.borderColor }
+                            contentItem:Column {
+                                Label { width:parent.width; font.weight:Font.DemiBold
+                                    text:(group.info.matches.length?(group.expanded?"⌄   ":"›   "):"")+(group.info.name||"")+"     "+group.info.matches.length+
+                                         (group.info.own?"     "+ui.t("Моя публикация"):"") }
+                                Label { width:parent.width; font.pixelSize:13
+                                    visible:group.info.matches.length>0
+                                    objectName:"resultStatus_"+group.info.id
+                                    font.weight:Font.DemiBold
+                                    color:group.chosen?ui.blue:group.installed?ui.green:ui.muted
+                                    text:[group.chosen?ui.t("Выбрано")+"  "+group.chosen.mod_name:"",
+                                          group.installed?selection.installation(group.installed)+"  "+group.installed.mod_name:""].filter(Boolean).join("     ")||ui.t("Нет выбора") }
+                                Label { width:parent.width; color:group.best?ui.green:ui.muted; font.pixelSize:12
+                                    text:group.info.warning || (group.best?group.best.mod_name+"    "+selection.detail(group.best):
+                                        group.installed?selection.describe(group.installed,true):group.chosen?selection.describe(group.chosen,true):
+                                        (group.info.matches.length?ui.t("Проверить совместимость"):hub.status(group.info))) }
+                            }
+                        }
+                        WorkshopLink {
+                            id:resultOriginal
+                            objectName:"resultOriginal_"+itemId
+                            ui:hub.ui; itemId:group.info.id||""
+                            width:group.width<550?38:118; height:36
+                            y:(header.height-height)/2
+                            Accessible.name:title+"    "+(group.info.name||"")
                         }
                     }
                     Repeater {
@@ -482,11 +533,10 @@ Item {
                 ColumnLayout {
                     anchors.fill:parent; anchors.margins:12; spacing:6
                     RowLayout {
-                        Label { text:ui.t("Мод")+(byName?" ↑":""); Layout.fillWidth:true; color:ui.muted; leftPadding:10
-                            MouseArea { anchors.fill:parent; onClicked:hub.byName=true } }
-                        Label { text:ui.t("Всего"); color:ui.muted; rightPadding:18 }
-                        Label { text:ui.t("Осталось")+(byName?"":" ↓"); color:ui.muted; rightPadding:12
-                            MouseArea { anchors.fill:parent; onClicked:hub.byName=false } }
+                        Layout.fillWidth:true; spacing:0
+                        SortHeader { field:"name"; caption:ui.t("Мод"); Layout.fillWidth:true }
+                        SortHeader { field:"eligible"; caption:ui.t("Всего"); Layout.preferredWidth:70 }
+                        SortHeader { field:"remaining"; caption:ui.t("Осталось"); Layout.preferredWidth:86 }
                     }
                     ListView {
                         id:list; objectName:"hubList"; Layout.fillWidth:true; Layout.fillHeight:true; clip:true; model:hub.rows.length

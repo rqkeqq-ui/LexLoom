@@ -366,6 +366,7 @@ class TaskController(QObject):
         self._data = dict(kind=t.kind, mid=t.mid, job=t.job, name=t.mods[t.mid].name if t.mid in t.mods else '',
                           provider=t.provider, model=t.model, batch=t.batch, message=t.message,
                           selected=len(t.selected), rows=rows, total=len(t.entries), action=t.allowed,
+                          reuse=t.plan.get('reused',0),
                           page=self.page, pages=max(1,(len(t.entries)+49)//50), error=error,
                           resume=t.resume, drafts=len(t.drafts), stopping=False, package=t.package,
                           parts=len(t.output.parts) if t.kind=='export' and hasattr(t,'output') else t.plan.get('parts',0))

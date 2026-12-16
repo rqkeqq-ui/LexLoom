@@ -177,9 +177,9 @@ Extract the entire archive into a new folder. No Python installation is needed. 
 
 | Platform | Archive | Open |
 |---|---|---|
-| Windows x64 | `LexLoom-1.0.1-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
-| Linux x64 | `LexLoom-1.0.1-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
-| macOS 14+ Apple Silicon | `LexLoom-1.0.1-darwin-arm64.zip` | `CK3LocalizationManager.app` |
+| Windows x64 | `LexLoom-1.0.2-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
+| Linux x64 | `LexLoom-1.0.2-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
+| macOS 14+ Apple Silicon | `LexLoom-1.0.2-darwin-arm64.zip` | `CK3LocalizationManager.app` |
 
 Each archive comes with a `.sha256` file. Linux targets Ubuntu 22.04+ with a graphical desktop. Linux and macOS support is preliminary. No commercial code signature. The macOS app is ad-hoc signed and has not been notarized.
 

@@ -17,9 +17,16 @@ class TermIndex:
         self.pair = library.profile.id, library.source, library.target
         self.manual = {}
         self.auto = {}
+        self.suppressed = set()
         path = db.database_path(library.profile.id)
         if path.is_file():
             with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as con:
+                if con.execute("SELECT 1 FROM sqlite_master WHERE name='memory_suppressions'").fetchone():
+                    self.suppressed.update(con.execute('''
+                        SELECT p.mod_id,s.key,m.source_text,m.target_text
+                        FROM memory_suppressions s JOIN translation_projects p ON p.id=s.project_id
+                        JOIN translation_memory m ON m.id=s.memory_id
+                        WHERE p.source_lang=? AND p.target_lang=?''',self.pair[1:]))
                 for level, mid, source, target, mode, origin in con.execute(f"""
                     SELECT level,mod_id,source_term,target_term,mode,origin FROM glossary_terms
                     WHERE source_lang=? AND target_lang=? AND level IN ('global','mod')
@@ -46,7 +53,8 @@ class TermIndex:
                     self.auto[key] = None
 
     def lookup(self, mid: str, line: Line) -> dict | None:
-        if not line.matches('remaining') or line.scope!=(self.pair[0],mid,*self.pair[1:]):
+        if (not line.matches('remaining') or line.scope!=(self.pair[0],mid,*self.pair[1:])
+                or line.origin=='manual' or line.review in ('manual','reviewed','approved')):
             return None
         specific = (mid,line.text)
         general = ('',line.text)
@@ -62,7 +70,10 @@ class TermIndex:
                 return None
             target, donor, _ = term
             provider, origin = donor,'external_mod'
-        if (not target.strip() or target==line.target or placeholder(line.text,target)
+        if ((mid,line.key,line.text,target) in self.suppressed
+                or not target.strip() or target==line.target or placeholder(
+                    line.text,target,key=line.key,file=line.file,game=self.pair[0],
+                    english_to_russian=self.pair[1:]==('english','russian'))
                 or validate_translation(line.text,target)):
             return None
         return dict(key=line.key, target=target, provider=provider, origin=origin,

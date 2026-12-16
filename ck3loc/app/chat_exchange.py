@@ -25,7 +25,7 @@ _ATTACHMENT = dict(type='object', additionalProperties=False, required=['name', 
                    properties=dict(name=_TEXT, content=dict(_TEXT, maxLength=8 * 1024 * 1024)))
 CATALOG = {
     'exchange_preview': (
-        'Prepare external_llm files without automatic reuse. Split per project by plan part_size, '
+        'Prepare external_llm files for outbound rows only. Split per project by plan part_size, '
         'or specify archives per project OR characters per part. Returns a 24h exchange_id.',
         dict(plan_id=_TEXT, format=dict(_TEXT, enum=sorted(exchange.FORMATS)),
              archives=_COUNT, characters=_COUNT), ['plan_id', 'format']),
@@ -98,8 +98,8 @@ def execute(library: Library, name: str, args: dict) -> dict:
     options = args if preview else _object(library, 'exchange', token=eid)
     plan_id = options['plan_id']
     config = _object(library, 'plan', token=plan_id)['args']
-    if config['provider'] != 'external_llm' or config.get('use_memory', True) or config.get('use_vanilla'):
-        raise ValueError('Choose external_llm with use_memory=false and use_vanilla=false')
+    if config['provider'] != 'external_llm':
+        raise ValueError('Choose external_llm')
     rows = preview_rows(library, plan_id, 0, 10000000)['rows']
     guidance = _guidance(library, {row['id'] for row in rows})
     if preview:

@@ -201,7 +201,7 @@ def scoped_views(library: Library, args: dict) -> tuple[dict, dict, dict] | None
 
     if not ('playset_id' in args or 'playset_revision' in args):
         return None
-    if not {'playset_id', 'playset_revision'} <= args.keys() or 'selection_id' in args:
+    if not {'playset_id', 'playset_revision'} <= args.keys():
         raise ValueError('Provide playset_id and playset_revision together')
     item = next((p for p in read_playsets(library.profile.id) if p['id'] == args['playset_id']), None)
     if not item or item['revision'] != args['playset_revision']:
@@ -467,7 +467,7 @@ def overview(library, mods, views, counts, ids=None, cache=None):
                          matches=saved.get(mid,[]),checked=mid in saved and mid not in unfinished,
                          searchedOn=dates.get(mid,''),warning='Поиск не завершён' if mid in unfinished else '',
                          linked_name=patch.name if patch else '',linked_date=patch.modified if patch else '',
-                         glossary=counts.get(mid,0),search_url=url,**view.summary))
+                         glossary=counts.get(mid,0),after_glossary=view.summary['remaining']-counts.get(mid,0),search_url=url,**view.summary))
     return sorted(rows,key=lambda r:(-r['remaining'],r['name'].casefold(),r['id']))
 
 
@@ -496,5 +496,6 @@ def report(library: Library, ids: list[str] | None, offset: int, limit: int, *, 
                 total=len(rows),offset=offset,rows=rows[offset:offset+limit],
                 unreadable=[k for k,v in views.items() if not v.snapshot.complete and (not ids or k in ids)],
                 remaining=sum(r['remaining'] for r in rows),
+                glossary=sum(r['glossary'] for r in rows),after_glossary=sum(r['after_glossary'] for r in rows),
                 incomplete_mods=sum(bool(r['remaining']) for r in rows),
                 untranslated_mods=sum(not r['translated'] for r in rows))

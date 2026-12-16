@@ -177,12 +177,11 @@ CATALOG = {
     'collection_report': ('Local coverage, errors, sources and installed links. Pass optional ids or plan_id '
                           'to compare current coverage with that preview. Net change includes intervening edits.' + PLAYSET_HELP,
                           dict(PAGING,ids=IDS,plan_id=TEXT,**PLAYSET),[]),
-    'agent_submit': ('Return ordered translations of plan_rows for an external_llm plan with use_memory=false '
-                     'and use_vanilla=false in the selected game. '
+    'agent_submit': ('Return ordered translations of plan_rows for an external_llm plan in the selected game. '
                      'Use original id and key, preserve all game tokens. Send all pages before draft review. '
-                     'Only stores proposals in the local inbox for 24 hours. Never applies or writes.',
+                     'For a fully local plan submit [] at offset 0. Only stores proposals in the local inbox for 24 hours. Never applies or writes.',
                      dict(plan_id=TEXT,offset=PAGING['offset'],rows=dict(type='array',items=RETURN_ROW,
-                          minItems=1,maxItems=100)),['plan_id','offset','rows']),
+                          minItems=0,maxItems=100)),['plan_id','offset','rows']),
     'agent_inbox': ('Pending local proposals awaiting review in LexLoom', PAGING,[]),
     'agent_review': ('Revalidate and inspect pending proposals, including incomplete returns.',
                      dict(PAGING,receipt=TEXT),['receipt']),
@@ -240,7 +239,8 @@ CATALOG = {
     'selection_rows': ('Read a saved selection if still current',dict(PAGING,selection_id=TEXT),['selection_id']),
     'translation_preview': ('Local planning only. No requests or charges. Use openai for the configured '
                             'OpenAI-compatible endpoint, chatgpt for a subscription, external_llm for '
-                            'agent_submit, glossary for offline matches. For LLMs, replace_service=true adds '
+                            'agent_submit, glossary for offline matches. Exact glossary matches are staged first by default. '
+                            'Set use_glossary=false to opt out. Inspect counts before starting. For LLMs, replace_service=true adds '
                             'unreviewed service translations to remaining rows and skips reuse for them. '
                             'Costs marked unknown may incur charges.' + PLAYSET_HELP,
         dict(FILTER,**PLAYSET,selection_id=TEXT,ids=IDS,provider=dict(TEXT,enum=[*PROVIDERS,'external_llm','glossary']),
@@ -248,10 +248,11 @@ CATALOG = {
              batch={'type':'integer','minimum':1,'maximum':1000},
              model=TEXT,workers={'type':'integer','minimum':1,'maximum':8},web_pack={'type':'boolean'},
              response_tokens={'type':'integer','minimum':0,'maximum':128000},
-             use_memory={'type':'boolean'},use_external={'type':'boolean'},use_vanilla={'type':'boolean'},
+             use_glossary={'type':'boolean'},use_memory={'type':'boolean'},use_external={'type':'boolean'},use_vanilla={'type':'boolean'},
              part_size={'type':'integer','minimum':1,'maximum':100000}),['provider']),
-    'plan_rows': ('Recheck the plan and inspect its keys without starting translation',
-                  dict(PAGING,plan_id=TEXT),['plan_id']),
+    'plan_rows': ('Inspect the revalidated plan. External agent plans return only outbound rows in submit order. '
+                  'Use include_reused=true for the full review with local proposals, never for submit offsets.',
+                  dict(PAGING,plan_id=TEXT,include_reused={'type':'boolean'}),['plan_id']),
     'jobs_list': ('List jobs and committed row counts. For MCP translations, requests counts provider '
                   'calls across runs. run_requests, planned_requests, request_id and rows_per_second '
                   'refer to the latest run. Null means unavailable.',dict(PAGING,id=TEXT),['id']),
@@ -415,7 +416,7 @@ def _service_line(line: Line) -> bool:
                                     status=line.review, target_text=line.target))
 
 
-def _selected(library, args, preview=False, scope=None):
+def _selected(library, args, preview=False, scope=None, installed=None):
     saved = None
     ids = args.get('ids') or ([args['id']] if 'id' in args else [])
     if 'selection_id' in args:
@@ -425,12 +426,14 @@ def _selected(library, args, preview=False, scope=None):
         ids = [saved['id']]
     if scope:
         info, available, views = scope
+        if saved and (saved['id'] not in available or saved['id'] in info['patches']):
+            raise SelectionChanged('Selection changed')
         wanted = set(ids) if ids else set(available)
         ids = [mid for mid in info['positions'] if mid in wanted and mid not in info['patches']]
     if preview and not ids:
         raise ValueError('Explicit selection or mod IDs required')
     if not scope:
-        available = {m.mod_id:m for m in library.iter_mods()}
+        available = installed[0] if installed else {m.mod_id:m for m in library.iter_mods()}
     selected = set(saved['keys'] if saved else args.get('keys',[]))
     group = args.get('group','remaining' if preview and not saved else 'all')
     replace_service = args.get('replace_service', False)
@@ -444,11 +447,12 @@ def _selected(library, args, preview=False, scope=None):
             if mid not in available:
                 raise ValueError('Unknown mod')
             mod = available[mid]
-            snap = views[mid].snapshot if scope else reader.read(mod.path)
+            loaded = views[mid] if scope else installed[1][mid] if installed else None
+            snap = loaded.snapshot if loaded else reader.read(mod.path)
             if not snap.complete:
                 raise ValueError('Incomplete index')
             if args.get('use_external', True):
-                view = views[mid] if scope else installed_view(reader,mod,snap,available)
+                view = loaded or installed_view(reader,mod,snap,available)
             else:
                 view = project_view(mid,snap)
             include = args.get('include_placeholders', True) or group=='placeholder' or bool(selected)
@@ -633,7 +637,7 @@ def execute(library: Library, name: str, args: dict, *, client: str = 'CLI', del
                 row['revision'] = revision(library,args['section'],row)
         return result
     if name=='plan_rows':
-        return preview_rows(library,args['plan_id'],offset,limit)
+        return preview_rows(library,args['plan_id'],offset,limit,include_reused=args.get('include_reused',False))
     if name=='translation_preview':
         plan = _plan(library,args)
         coverage = {p['id']:dict(summary=p['summary'],requests=p['requests']) for p in plan['projects']}
@@ -734,15 +738,17 @@ def _memory(con, library, pid, line):
                                      project_id=pid,key=line.key,allow_unreviewed_service=False)
 
 
-def preview_rows(library: Library, plan_id: str, offset: int = 0, limit: int = 50) -> dict:
+def preview_rows(library: Library, plan_id: str, offset: int = 0, limit: int = 50, *, include_reused=False) -> dict:
     saved = _object(library,'plan',token=plan_id)
     if 'args' not in saved:
         raise ValueError('Refresh plan')
     rows = []
-    plan = _plan(library,saved['args'],rows,offset,limit)
+    args = saved['args']
+    outbound_only = not include_reused and args['provider']=='external_llm'
+    plan = _plan(library,args,rows,offset,limit,outbound_only=outbound_only)
     if _digest(plan)!=saved.get('digest'):
         raise ValueError('Plan changed')
-    return dict(game=library.profile.id,plan_id=plan_id,total=plan['total'],rows=rows,offset=offset)
+    return dict(game=library.profile.id,plan_id=plan_id,total=plan['outbound' if outbound_only else 'total'],reused=plan['reused'],rows=rows,offset=offset)
 
 
 def _game_translations(library: Library) -> dict[str,str]:
@@ -763,7 +769,7 @@ def _game_translations(library: Library) -> dict[str,str]:
     return lookup
 
 
-def _plan(library, args, page_rows=None, offset=0, limit=0):
+def _plan(library, args, page_rows=None, offset=0, limit=0, *, outbound_only=False):
     from .service_plan import account_ref, billing
     provider = args['provider']
     if provider not in PROVIDERS and provider not in ('external_llm','glossary'):
@@ -772,10 +778,11 @@ def _plan(library, args, page_rows=None, offset=0, limit=0):
         raise ValueError('Этот провайдер не поддерживает выбор модели')
     from .collection import scoped_views
     scope = scoped_views(library, args)
-    terms = None
-    if provider=='glossary':
+    terms = installed = None
+    if provider=='glossary' or args.get('use_glossary',True):
         from .term_index import TermIndex, installed_views
-        terms = TermIndex(library,scope[2] if scope else installed_views(library)[1])
+        installed = scope[1:] if scope else installed_views(library)
+        terms = TermIndex(library,installed[1])
     limit_batch = PROVIDERS[provider].batch_size if provider in PROVIDERS else 1000
     packed = args.get('web_pack',False)
     if packed:
@@ -798,10 +805,10 @@ def _plan(library, args, page_rows=None, offset=0, limit=0):
         workers = 1
     if args.get('response_tokens') and provider not in ('openai','claude'):
         raise ValueError('Провайдер не поддерживает настройку лимита ответа')
-    vanilla = _game_translations(library) if not terms and args.get('use_vanilla') else {}
+    vanilla = _game_translations(library) if provider!='glossary' and args.get('use_vanilla') else {}
     result = dict(game=library.profile.id,source=library.source,target=library.target,
                   provider=provider,batch=batch,part_size=part,projects=[],requests=0,parts=0,web_pack=packed,
-                  total=0,cost=None,reused=0,vanilla=args.get('use_vanilla',False),
+                  total=0,cost=None,reused=0,glossary=0,after_glossary=0,use_glossary=terms is not None,vanilla=args.get('use_vanilla',False),
                   model=(args.get('model') or '').strip() or (cfg.get(provider+'_model') or '').strip()
                         or getattr(PROVIDERS.get(provider), 'default_model', ''),
                   workers=workers,request_pause=pause,response_tokens=args.get('response_tokens',0),
@@ -822,26 +829,33 @@ def _plan(library, args, page_rows=None, offset=0, limit=0):
             con.execute('BEGIN')
         if scope:
             result['playset'] = scope[0]
-        for mod,view,lines,digest in _selected(library,args,True,scope):
+        for mod,view,lines,digest in _selected(library,args,True,scope,installed):
             mid = mod.mod_id
             project = con and con.execute("""SELECT id,write_mode FROM translation_projects
                 WHERE mod_id=? AND source_lang=? AND target_lang=?""",
                 (mid,library.source,library.target)).fetchone()
             pid = project[0] if project else 0
             outbound, reused = [], []
+            after_glossary = 0
             for line in lines:
                 if line.category=='technical':
                     continue
-                pos = result['total']+len(outbound)+len(reused)
-                if terms:
-                    match = terms.lookup(mid,line)
-                    if match:
-                        reused.append(match)
-                        if page_rows is not None and offset <= pos < offset+limit:
-                            page_rows.append(dict(_row(line),id=mid,name=mod.name,route='glossary',
-                                                  proposed=match['target'],donor=match['donor']))
-                    continue
+                pos = (result['outbound']+len(outbound) if outbound_only
+                       else result['total']+len(outbound)+len(reused))
                 replacing = args.get('replace_service') and _service_line(line)
+                match = terms.lookup(mid,line) if terms and not replacing else None
+                if match:
+                    donor = installed[0].get(match['donor'])
+                    match['donor_name'] = donor.name if donor else match['donor']
+                    reused.append(match)
+                    if not outbound_only and page_rows is not None and offset <= pos < offset+limit:
+                        page_rows.append(dict(_row(line),id=mid,name=mod.name,route='glossary',
+                                              proposed=match['target'],donor=match['donor'],donor_name=match['donor_name'],
+                                              reuse_provider=match['provider'],reuse_origin=match['origin']))
+                    continue
+                after_glossary += 1
+                if provider=='glossary':
+                    continue
                 if replacing:
                     result['replace_count'] += 1
                 hit = _memory(con,library,pid,line) if result['use_memory'] and not replacing else None
@@ -863,8 +877,13 @@ def _plan(library, args, page_rows=None, offset=0, limit=0):
                     result['characters'] += len(line.text)
                     result['bytes'] += len(line.text.encode())
                     route = 'export' if provider=='external_llm' else 'provider'
-                if page_rows is not None and offset <= pos < offset+limit:
-                    page_rows.append(dict(_row(line),id=mid,name=mod.name,route=route))
+                if (page_rows is not None and offset <= pos < offset+limit
+                        and (not outbound_only or route=='export')):
+                    row = dict(_row(line),id=mid,name=mod.name,route=route)
+                    if route in ('memory','vanilla'):
+                        row.update(proposed=hit['target_text'],donor=hit['provider'],
+                                   reuse_provider=hit['provider'],reuse_origin=hit['origin_kind'])
+                    page_rows.append(row)
             n = len(outbound)
             requests = 0 if provider=='external_llm' else (n+batch-1)//batch
             if packed:
@@ -872,8 +891,16 @@ def _plan(library, args, page_rows=None, offset=0, limit=0):
                 requests = sum(1 for _ in web_pack.batches(sorted(outbound),batch,texts.__getitem__,provider=provider))
             parts = (n+part-1)//part
             guidance = instructions.read(con,pid) if con and pid else cfg.get('llm_instructions') or ''
-            result['projects'].append(dict(id=mid,name=mod.name,keys=outbound,reused=reused,
-                revision=digest,requests=requests,parts=parts,
+            donors = {}
+            for hit in reused:
+                if hit['method']=='glossary':
+                    group = donors.setdefault(hit['donor'],dict(name=hit['donor_name'],count=0))
+                    group['count'] += 1
+            matches = sum(group['count'] for group in donors.values())
+            result['glossary'] += matches
+            result['after_glossary'] += after_glossary
+            result['projects'].append(dict(id=mid,name=mod.name,keys=outbound,reused=reused,glossary=matches,donors=donors,
+                revision=digest,requests=requests,parts=parts,after_glossary=after_glossary,
                 summary=view.summary,write=project[1] if project else cfg['write_mode'],
                 guidance=guidance if provider in ('openai','claude','chatgpt','external_llm') else '',
                 instructions_hash=_digest(guidance)))

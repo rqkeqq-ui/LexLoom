@@ -502,11 +502,13 @@ class _Runner:
             plan = _plan(self.library, args)
             if args.get('replace_service'):
                 row['replace_count'] = plan['replace_count']
-            if not plan['outbound']:
+            row['glossary'] = plan['glossary']
+            if not plan['total']:
                 row.update(remaining=0)
                 self.finish(row)
                 return
-            if sum(r['outbound'] for r in self.state['rows']) + plan['outbound'] > self.state['max_rows']:
+            if (sum(r['outbound']+r.get('glossary',0) for r in self.state['rows'] if r is not row)
+                    + plan['total'] > self.state['max_rows']):
                 row.update(state='review', reason='row_limit')
                 return
             project, = plan['projects']
@@ -517,12 +519,15 @@ class _Runner:
                     return
             saved = dict(args=args, digest=_digest(plan), assignment=self.grant.key, content=_translation_digest(plan),
                          coverage={mid:dict(summary=project['summary'], requests=plan['requests'])})
-            row.update(plan_id=_object(self.library,'plan',saved), keys=project['keys'],
+            row.update(plan_id=_object(self.library,'plan',saved), keys=project['keys']+[hit['key'] for hit in project['reused']],
                        outbound=plan['outbound'], provider=plan['provider'], planned_requests=plan['requests'],
                        parts=plan['parts'], guidance=project['guidance'], write_mode=project['write'],
                        state='waiting_agent' if plan['provider']=='external_llm' else 'translating')
         job = self.agent_draft(row) if row['provider']=='external_llm' else self.service_draft(row)
         if job is None:
+            return
+        if row.get('glossary'):
+            row.update(state='review', reason='glossary_review', job_id=job['job_id'])
             return
         self.apply(row, job)
 
@@ -531,6 +536,9 @@ class _Runner:
         if 'draft' not in row['steps']:
             item = self.con.execute("SELECT payload FROM objects WHERE id=? AND scope=? AND kind='inbox'",
                                     (receipt,self.grant.scope)).fetchone()
+            if not item and not row['outbound']:
+                from .inbox import submit
+                submit(self.library,row['plan_id'],0,[],delegation=self.grant)
             rows = json.loads(item[0])['rows'] if item else {}
             row['received'] = len(rows)
             row['next_offset'] = next((i for i in range(row['outbound']) if str(i) not in rows), None)
@@ -555,7 +563,7 @@ class _Runner:
                           else 'provider_paused')
                 row.update(state='review', reason=reason)
                 return None
-            if not result['stopped'] or job['ready'] == row['outbound']:
+            if not result['stopped'] or job['ready'] == len(row['keys']):
                 return job
             self.guard(row)
             attempt += 1

@@ -157,7 +157,13 @@ class ProjectTask:
         if self.kind=='reviewAgent':
             from .inbox import inspect
             self.proposals, data = inspect(self.library,self.job)
-            self.entries = [row(r['key'],'MCP',r['text'],r['target'],r['proposed'],mid=r['name'])
+            def route(r):
+                if r['route']=='glossary':
+                    return 'Глоссарий · '+r['donor_name']
+                if r['route']=='memory':
+                    return 'Память · '+r['donor']
+                return 'Строки игры' if r['route']=='vanilla' else 'MCP'
+            self.entries = [row(r['key'],route(r),r['text'],r['target'],r['proposed'],mid=r['name'])
                             for r in self.proposals]
             self.message = f"Получено {len(self.entries)} из {data['total']}. Сверьте переводы перед созданием черновика."
             if self.entries and len(self.entries)==data['total']:
@@ -285,15 +291,16 @@ class ProjectTask:
             self.inputs[mid] = rows
             for r in rows:
                 hit = memory.get(r['key'], {})
-                route = ('Глоссарий    '+str(hit['donor']) if hit.get('method')=='glossary' else
+                route = ('Глоссарий    '+str(hit['donor_name']) if hit.get('method')=='glossary' else
                          'Строки игры' if hit.get('method')=='vanilla' else
                          'Память    '+hit['provider'] if hit else self.provider)
                 self.entries.append(row(r['key'], route, r['source'], r['current_target'],
                                         hit.get('target',''), mid=p['name']))
         if self.provider=='external_llm':
-            self.allowed = 'export' if self.plan['parts'] else ''
-            if not self.allowed:
-                self.message = 'Все строки найдены в памяти. Для черновика выберите режим перевода.'
+            self.allowed = 'export' if self.plan['parts'] else 'start'
+            if self.plan['reused']:
+                self.message = (f"В черновики из локальных источников: {self.plan['reused']}. "
+                                f"Во внешнюю LLM: {self.plan['outbound']}.")
         else:
             self.allowed = 'start'
 
@@ -313,8 +320,10 @@ class ProjectTask:
                     raise ValueError('Изменились строки экспорта')
                 exchange.write_export(ctx,plan)
                 written += len(plan.parts)
-        self.message = f'Частей выгружено: {written}    {self.folder}'
         self.allowed = ''
+        if self.plan['reused']:
+            self._run(local_only=True)
+        self.message = f'Частей выгружено: {written}    {self.folder}'
 
     def _preview_imports(self):
         self.entries = []
@@ -421,7 +430,7 @@ class ProjectTask:
                                  (jobs.encode(options),jid))
         self.pause_reason = stats.failed[-1][1] if stats.state == 'paused' and stats.failed else ''
 
-    def _run(self):
+    def _run(self, *, local_only=False):
         preview_rows(self.library, self.plan['plan_id'], 0, 1)
         self.options = dict(workers=self.plan.get('workers',1),response_tokens=self.plan.get('response_tokens',0),
                             request_pause=self.plan.get('request_pause',0),
@@ -434,21 +443,26 @@ class ProjectTask:
             if self.token.cancelled:
                 break
             mid = p['id']
+            if local_only and not p['reused']:
+                continue
             with self.context(mid, True) as ctx:
                 rows = self.inputs[mid]
+                if local_only:
+                    local_keys = {hit['key'] for hit in p['reused']}
+                    rows = [r for r in rows if r['key'] in local_keys]
                 if rows != ops.rows_to_translate(ctx, 'selected', {r['key'] for r in rows}):
                     raise ValueError('Строки изменились. Обновите план')
                 if self.queue_mode:
                     self.options.update(queue_mode=self.queue_mode,
                                         revision=self.library.read(self.mods[mid].path).revision)
-                jid = jobs.create_job(ctx, rows, self.provider, self.model,
+                jid = jobs.create_job(ctx, rows, 'glossary' if local_only else self.provider, self.model,
                                       options=self.options)
                 self.drafts.append(jid)
                 with ctx.conn:
                     for hit in p['reused']:
                         jobs.stage_result(ctx.conn, jid, hit['key'], hit['target'], hit['provider'],
                                           kind=hit['origin'], method=hit.get('method','memory'))
-                if p['keys']:
+                if p['keys'] and not local_only:
                     self.planned_requests = p['requests']
                     self._translate(ctx, rows, jid)
                     if self.pause_reason:
@@ -463,6 +477,8 @@ class ProjectTask:
         """One explicit single-project action. Applying never invokes the writer."""
         if self.kind!='reviewQuick' or self.provider=='external_llm' or self.library.profile.id!='ck3':
             raise ValueError('Откройте план перевода одного мода')
+        if apply and self.plan.get('glossary'):
+            raise ValueError('Проверьте подстановки из глоссария перед применением')
         self.preview()
         self.perform('start')
         if not apply or not self.job:
@@ -523,7 +539,7 @@ class ProjectTask:
             return self._stage_projects()
         if action == 'start':
             self.allowed = ''
-            self._run()
+            self._run(local_only=self.provider=='external_llm')
             return
         if action in ('apply', 'remove', 'restore') and not self.selected:
             raise ValueError('Выберите строки')

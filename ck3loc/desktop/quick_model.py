@@ -1113,6 +1113,8 @@ class Workspace(QObject):
             return
         elif kind == 'playsets':
             self._row_cache.clear()
+            if self.playset:
+                self.match_dirty = True
             self.playsets = {p['id']:p for p in result}
             self._data['playsets'] = [dict(id=p['id'],name=p['name'],active=p['active']) for p in result]
             if self.playset and self.playset not in self.playsets:
@@ -1294,6 +1296,8 @@ class Workspace(QObject):
         cache = self.patch_counts.copy()
         library = self.library
         self.match_pending = True
+        positions = ({mid:r['position'] for mid,r in self.playsets[self.playset]['entries'].items()
+                      if r['enabled']} if self.playset else None)
         stop = self.stop
         def find():
             from ck3loc.app.matching import automatic
@@ -1305,21 +1309,26 @@ class Workspace(QObject):
             for mid,v in views.items():
                 if stop.is_set():
                     break
-                if not patches and not v.inferred:
-                    continue
+                def resolve(peer, original=mid):
+                    if positions is not None and (original not in positions
+                                                  or positions.get(peer,0)<=positions[original]):
+                        return None
+                    return snapshots.get(peer)
                 if v.linked and not v.inferred:
-                    if v.linked_revision and v.linked not in snapshots:
-                        result[mid] = v,project_view(mid,v.snapshot,snapshots.get)
+                    patch = resolve(v.linked)
+                    if (patch.revision if patch else '') != (v.linked_revision or ''):
+                        result[mid] = v,project_view(mid,v.snapshot,resolve)
                     continue
-                choice = automatic(mods[mid],v.snapshot,patches,snapshots.get,cfg,workshop=evidence.get(mid,()))
+                choice = automatic(mods[mid],v.snapshot,patches,resolve,cfg,workshop=evidence.get(mid,()))
                 if choice!=v.linked or (choice and snapshots[choice].revision!=v.linked_revision):
-                    result[mid] = v,project_view(mid,v.snapshot,snapshots.get,suggestion=choice)
+                    result[mid] = v,project_view(mid,v.snapshot,resolve,suggestion=choice)
             from ck3loc.app.term_index import TermIndex
             views.update({mid:v for mid,(_,v) in result.items()})
-            terms = TermIndex(library,views)
+            active = views if positions is None else {k:v for k,v in views.items() if k in positions}
+            terms = TermIndex(library,active)
             summaries = {m.mod_id:patch_summary(m,snapshots[m.mod_id],mods,views,cache)
                          for m in patches if not stop.is_set()}
-            return result,terms,terms.counts(views),summaries,cache
+            return result,terms,terms.counts(active),summaries,cache
         self._submit('matched','',find,2)
 
     @Slot()
@@ -1398,6 +1407,8 @@ class Workspace(QObject):
         if key == self.playset or (key and key not in self.playsets):
             return
         self.playset = key
+        self.match_dirty = True
+        self._row_cache.clear()
         self.hub_restore_checked = False
         self._data.update(playset=key,setName=self.playsets.get(key,{}).get('name',''))
         self.changed.emit()
@@ -2242,12 +2253,19 @@ class Workspace(QObject):
             rows = marked or {self.current.key: self.current}
             self.plan_selection = self.views[self.state['active']], rows.copy()
         self.plan_ids = ([m['id'] for m in self.mods_model.items
-                          if not m['patch'] and (m['selected'] or not self.state['selected'])] if bulk else [self.state['active']])
+                          if not m['patch'] and m['enabled'] and (m['selected'] or not self.state['selected'])] if bulk else [self.state['active']])
         self._data.update(planOptions={},gameAvailable=bool(self.library.vanilla),fromQuick=False)
         self._data.update(system='bulk' if bulk else 'quick',advanced=name=='advanced',plan={},
                           providers=[*PROVIDERS,'external_llm']+(['glossary'] if bulk else []))
         provider = 'glossary' if name=='glossaryBatch' else self.state['provider']
         self.replan('selected' if self.plan_selection else 'remaining',provider,40)
+
+    @Slot()
+    def toggleGlossary(self):
+        s = self.state
+        options = s['planOptions']
+        self._data['planOptions'] = dict(options,use_glossary=not options.get('use_glossary',True))
+        self.replan(s['planScope'],s['planProvider'],s['planBatch'])
 
     @Slot()
     def planSettings(self) -> None:
@@ -2268,6 +2286,8 @@ class Workspace(QObject):
             return
         options = dict(workers=workers,response_tokens=tokens,use_memory=memory,
                        use_vanilla=vanilla,use_external=linked)
+        if 'use_glossary' in s['planOptions']:
+            options['use_glossary'] = s['planOptions']['use_glossary']
         if s['planOptions'].get('replace_service'):
             options['replace_service'] = True
         if 'web_pack' in s['planOptions']:
@@ -2313,6 +2333,7 @@ class Workspace(QObject):
         self.plan_serial += 1
         library, ids, chosen = self.library,self.plan_ids[:],self.plan_selection
         options = self.state.get('planOptions',{}).copy()
+        playset = self.playsets.get(self.playset)
         if provider!=self.state.get('planProvider'):
             for field in ('model','response_tokens','workers','web_pack'):
                 options.pop(field,None)
@@ -2343,6 +2364,8 @@ class Workspace(QObject):
                     raise ValueError(tr('Выберите строку'))
                 view, marked = chosen
                 selection = dict(selection_id=save_selection(library, ids[0], view, marked))
+            if playset:
+                selection.update(playset_id=playset['id'],playset_revision=playset['revision'])
             if provider=='external_llm':
                 selection['part_size'] = batch
             return execute(library,'translation_preview',dict(selection,provider=provider,batch=batch,**options))
@@ -2356,7 +2379,7 @@ class Workspace(QObject):
         library = self.library
         self.plan_serial += 1
         self._emit(planning=True,planPage=max(index,0),planRows=[])
-        args = dict(plan_id=plan['plan_id'],offset=max(index,0)*50,limit=50)
+        args = dict(plan_id=plan['plan_id'],offset=max(index,0)*50,limit=50,include_reused=True)
         self._submit('continuePlan' if index<0 else 'planRows',str(self.plan_serial),
                      lambda: execute(library,'plan_rows',args),4)
 

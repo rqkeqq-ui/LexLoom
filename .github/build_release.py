@@ -77,7 +77,7 @@ def main() -> None:
                                       root_dir=dist, base_dir="CK3LocalizationManager")
     path = Path(archive)
     from audit_bundle import audit_bundle
-    audit_bundle(dist / ('LexLoom.app' if system == 'darwin' else 'LexLoom'), executable)
+    audit_bundle(executable.parents[2] if system == 'darwin' else package, executable)
     digest = hashlib.file_digest(path.open("rb"), "sha256").hexdigest()
     path.with_name(path.name + ".sha256").write_text(f"{digest}  {path.name}\n", encoding="utf-8")
     if os.environ.get('GITHUB_OUTPUT'):

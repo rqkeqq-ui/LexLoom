@@ -10,6 +10,7 @@ Item {
     property bool inlinePage: bulk
     property var plan: s.plan||({})
     property bool details: false
+    readonly property bool localOnly: s.planProvider==="glossary"
     property var groups: ["remaining","missing","stale","placeholder","errors","all","selected"]
     property var captions: ["Без перевода и устаревшие","Только недостающие","Только устаревшие","Заглушки","С ошибками","Все строки","Выбранные строки"]
     property var first: (plan.projects||[])[0]||({})
@@ -53,6 +54,7 @@ Item {
             Txt { width: parent.width; text: modelData.name+"    "+modelData.id+"   /   "+modelData.key; color: ui.blue; font.bold: true; wrapMode: Text.Wrap }
             Txt { width: parent.width; text: modelData.text; wrapMode: Text.Wrap }
             Txt { width: parent.width; text: modelData.target||"—"; wrapMode: Text.Wrap; color: ui.muted }
+            Txt { visible: !!modelData.proposed; width: parent.width; text: (modelData.donor_name||modelData.donor||"")+"  →  "+(modelData.proposed||""); color: ui.green; wrapMode: Text.Wrap }
             Txt { width: parent.width; text: modelData.file+"    "+modelData.line+"    /    "+modelData.category+"    /    "+modelData.route; color: ui.muted; wrapMode: Text.Wrap }
             Rectangle { width: parent.width; height: 1; color: ui.borderColor }
         }
@@ -105,6 +107,9 @@ Item {
                         visible: bulk && !details
                         Btn { text: ui.t("Выбор модов"); chosen: true; flat: true; onClicked: ui.cmd("home") }
                         Btn { text: ui.t("Черновики"); flat: true; onClicked: ui.cmd("jobs") }
+                        Btn { objectName: "bulkGlossary"; enabled: s.planProvider!=="glossary"
+                            chosen: !enabled || (s.planOptions||{}).use_glossary!==false
+                            symbol: chosen?"book":""; text: ui.t("Глоссарий"); onClicked: bridge.toggleGlossary() }
                     }
                     RowLayout {
                         visible: !details
@@ -127,32 +132,45 @@ Item {
                             component GridLine: Row {
                                 property var values
                                 property bool heading: false
+                                property var donors: ({})
                                 Repeater {
                                     model: parent.values
                                     Txt {
                                         required property int index
                                         required property var modelData
-                                        height: parent.height; width: parent.width*(index===0?0.31:index===7?0.15:0.09)
+                                        height: parent.height; width: parent.width*(index===0?0.28:index===7?0.15:index===6?0.12:0.09)
                                         text: String(modelData); color: parent.heading?ui.muted:index===0?ui.blue:ui.ink
                                         font.pixelSize: parent.heading?12:14
+                                        fontSizeMode: parent.heading?Text.HorizontalFit:Text.FixedSize
+                                        minimumPixelSize: 10
+                                        HoverHandler { id: donorHover; enabled: index===5 && !parent.parent.heading }
+                                        HoverHint {
+                                            skin: view.ui
+                                            hovered: donorHover.hovered && label.length>0
+                                            label: Object.values(parent.parent.donors||{}).sort((a,b)=>b.count-a.count)
+                                                .map(d=>d.name+"    "+ui.num(d.count)).join("\n")
+                                        }
                                     }
                                 }
                             }
                             GridLine {
                                 Layout.fillWidth: true; Layout.preferredHeight: 36; heading: true
-                                values: ["Мод","Всего","Осталось","Устарело","Ошибки","В плане","Повтор","Назначение"].map(v=>ui.t(v))
+                                values: ["Мод","Осталось","Устарело","Ошибки","В плане","Глоссарий",view.localOnly?"Без перевода":"К отправке","Назначение"].map(v=>ui.t(v))
                             }
                             ListView {
                                 objectName: "bulkProjectRows"
                                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
-                                model: plan.projects||[]
+                                // Put actionable projects first without changing the order used for export.
+                                model: (plan.projects||[]).slice().sort((a,b)=>
+                                    Number(!!(b.outboundCount+b.reuseCount))-Number(!!(a.outboundCount+a.reuseCount)))
                                 ScrollBar.vertical: ScrollBar {}
                                 delegate: GridLine {
                                     required property var modelData
                                     property var p: modelData
+                                    donors: p.donors||({})
                                     height: 48; width: ListView.view.width
-                                    values: [p.name+"    "+p.id,p.summary.all,p.summary.remaining,p.summary.stale,p.summary.errors,
-                                             p.outboundCount+p.reuseCount,p.reuseCount,ui.t(p.write==="patch_mod"?"Отдельный патч":"В мод")]
+                                    values: [p.name+"    "+p.id,p.summary.remaining,p.summary.stale,p.summary.errors,
+                                             p.outboundCount+p.reuseCount,p.glossary,view.localOnly?p.after_glossary:p.outboundCount,ui.t(p.write==="patch_mod"?"Отдельный патч":"В мод")]
                                 }
                             }
                         }
@@ -161,7 +179,7 @@ Item {
                         visible: !details
                         Layout.fillWidth: true; spacing: 12
                         Repeater {
-                            model: ["total","reused","outbound"]
+                            model: view.localOnly?["glossary","after_glossary","outbound"]:["total","glossary","reused","outbound"]
                             Rectangle {
                                 required property string modelData
                                 required property int index
@@ -169,8 +187,9 @@ Item {
                                 color: ui.ghost; radius: 9
                                 Column {
                                     x: 13; anchors.verticalCenter: parent.verticalCenter; spacing: 3
-                                    Txt { text: ui.t(["Выбрано","Готовые совпадения","К отправке"][index]); color: ui.muted; font.pixelSize: 12 }
-                                    Txt { text: ui.num(plan[modelData]); color: [ui.ink,ui.green,ui.blue][index]; font.pixelSize: 22; font.bold: true }
+                                    Txt { text: view.localOnly?ui.t(["Глоссарий","Без перевода","К отправке"][index]):
+                                                index===2?ui.t("Память")+" + "+ui.t("Игра"):ui.t(["Выбрано","Глоссарий","","К отправке"][index]); color: ui.muted; font.pixelSize: 12 }
+                                    Txt { text: ui.num(modelData==='reused'?(plan.reused||0)-(plan.glossary||0):plan[modelData]); color: [ui.ink,ui.blue,ui.green,ui.ink][index]; font.pixelSize: 22; font.bold: true }
                                 }
                             }
                         }
@@ -184,7 +203,8 @@ Item {
                         }
                     }
                     RowLayout {
-                        visible: !details && s.planProvider!=="glossary"; Layout.fillWidth: true
+                        visible: !details; enabled: s.planProvider!=="glossary"; Layout.fillWidth: true
+                        opacity: enabled?1:0.5
                         Txt { Layout.preferredWidth: 187; text: ui.t("Строк на запрос"); color: ui.muted }
                         SpinBox {
                             objectName: "bulkBatch"
@@ -193,7 +213,7 @@ Item {
                             onValueModified: view.update(s.planScope,s.planProvider,value)
                         }
                         Txt { Layout.fillWidth: true; text: ui.t("Лимит")+"   "+ui.num(plan.batch)+"    "+ui.t("Запросы")+"   "+ui.num(plan.requests) }
-                        Btn { visible: (s.planProvider||"").endsWith("_free"); chosen: !!(s.planOptions||{}).web_pack
+                        Btn { enabled: (s.planProvider||"").endsWith("_free"); opacity: enabled?1:0; chosen: !!(s.planOptions||{}).web_pack
                             text: ui.t(chosen?"По одной строке":"Объединять до 8 строк"); onClicked: bridge.toggleWebPack() }
                     }
                     LabelValue { visible: !bulk && !details; label: "Модель"; value: plan.model||"—" }

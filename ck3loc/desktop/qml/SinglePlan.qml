@@ -33,7 +33,7 @@ Rectangle {
     readonly property bool supportsTokens: ["openai","claude"].includes(s.planProvider)
     readonly property bool hasModel: supportsTokens || s.planProvider==="chatgpt"
     readonly property bool freeWeb: (s.planProvider||"").endsWith("_free")
-    readonly property bool direct: !advanced && !external && s.game==="ck3"
+    readonly property bool direct: !plan.glossary && !advanced && !external && s.game==="ck3"
     readonly property string method: freeWeb?ui.t("Бесплатно")+"    "+provider:
         external||s.planProvider==="chatgpt"?provider:(hasModel?"LLM API":"API")+"    "+provider
     function configure(changes) {
@@ -183,7 +183,8 @@ Rectangle {
                     }
                     Destination {}
                     Option { actionName: "quickSources"; label: "Готовые совпадения"; hint: ui.t("Настроить источники для этого перевода")
-                             value: [sheet.options.use_memory!==false?ui.t("Память"):"",
+                             value: [sheet.options.use_glossary!==false?ui.t("Глоссарий")+" "+ui.num(plan.glossary||0):"",
+                                     sheet.options.use_memory!==false?ui.t("Память"):"",
                                      sheet.options.use_vanilla?ui.t("Игра"):"",
                                      sheet.options.use_external!==false?ui.t("Связанные моды"):""].filter(Boolean).join("    ")||ui.t("Отключены")
                              onActivated: bridge.planSettings() }
@@ -271,7 +272,7 @@ Rectangle {
                         id: reuse
                         required property string option
                         required property string label
-                        width: (parent.width-24)/3; height: 36; padding: 0
+                        width: (parent.width-36)/4; height: 36; padding: 0
                         checked: !!sheet.options[option] || (sheet.options[option]===undefined && option!=="use_vanilla")
                         text: ui.t(label)
                         indicator: Rectangle {
@@ -281,8 +282,9 @@ Rectangle {
                             Caption { anchors.centerIn: parent; text: "✓"; color: "white"; visible: reuse.checked; font.bold: true }
                         }
                         contentItem: Caption { leftPadding: 26; text: reuse.text; color: reuse.enabled?ui.ink:ui.muted }
-                        onToggled: { let edit={}; edit[option]=checked; sheet.configure(edit) }
+                        onToggled: { if (option==="use_glossary") { bridge.toggleGlossary(); return } let edit={}; edit[option]=checked; sheet.configure(edit) }
                     }
+                    Reuse { objectName: "reuseGlossary"; option: "use_glossary"; label: "Глоссарий" }
                     Reuse { objectName: "reuseMemory"; option: "use_memory"; label: "Память переводов" }
                     Reuse { objectName: "reuseVanilla"; option: "use_vanilla"; label: "Строки игры"; enabled: !!s.gameAvailable }
                     Reuse { objectName: "reuseLinked"; option: "use_external"; label: "Связанные моды"; enabled: s.planScope!=="selected" }

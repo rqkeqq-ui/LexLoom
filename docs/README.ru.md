@@ -177,9 +177,9 @@
 
 | Платформа | Архив | Что открыть |
 |---|---|---|
-| Windows x64 | `LexLoom-1.0.1-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
-| Linux x64 | `LexLoom-1.0.1-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
-| macOS 14+ Apple Silicon | `LexLoom-1.0.1-darwin-arm64.zip` | `CK3LocalizationManager.app` |
+| Windows x64 | `LexLoom-1.0.2-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
+| Linux x64 | `LexLoom-1.0.2-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
+| macOS 14+ Apple Silicon | `LexLoom-1.0.2-darwin-arm64.zip` | `CK3LocalizationManager.app` |
 
 К каждому архиву приложен файл `.sha256`. Для Linux нужна графическая среда, ориентир — Ubuntu 22.04 и новее. Поддержка Linux и macOS предварительная. Коммерческой подписи нет. У приложения для macOS локальная подпись ad-hoc, нотарификацию Apple оно не проходило.
 

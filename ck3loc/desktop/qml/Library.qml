@@ -39,7 +39,7 @@ Item {
         Row {
             anchors.fill: parent; anchors.margins: 5; spacing: 5
             Rectangle {
-                width: parent.width-459-splitButton.width-5-(clearSelection.visible?clearSelection.width+5:0); height: 31; radius: 7; color: ui.panel; border.color: searchBox.activeFocus?ui.accent:ui.borderColor
+                width: parent.width-459-splitButton.width-glossaryButton.width-10-(clearSelection.visible?clearSelection.width+5:0); height: 31; radius: 7; color: ui.panel; border.color: searchBox.activeFocus?ui.accent:ui.borderColor
                 Row {
                     x: 4; y: 3
                     Btn { flat: true; width: 54; height: 25; text: ui.t("Мод"); chosen: !byKey; onClicked: { byKey=false; bridge.search(searchBox.text,false) } }
@@ -62,6 +62,14 @@ Item {
                 onClicked:bridge.selectMod("",0)
                 Accessible.name:ui.t("Снять выделение")
                 HoverHint { skin:ui; hovered:clearSelection.hovered; label:ui.t("Снять выделение")+"  Esc" } }
+            Btn {
+                id: glossaryButton; objectName: "libraryGlossary"
+                width: lib.width>1100?150:38; symbol: "book"
+                text: width>50?ui.t("По глоссарию"):""
+                Accessible.name: ui.t("По глоссарию")
+                onClicked: ui.cmd("glossaryBatch")
+                HoverHint { skin: ui; hovered: glossaryButton.hovered; label: ui.t("По глоссарию")+"    "+ui.t("Предпросмотр перевода") }
+            }
             Btn { objectName:"librarySort"; width: 143; text: ui.t("Сортировка модов"); symbol: "sort"; onClicked: sortMenu.toggleMenu()
                 SurfaceMenu { skin: ui; id: sortMenu; y: parent.height
                     SurfaceAction { skin: ui; visible: !!s.playset; text: ui.t("Порядок плейсета"); onTriggered: bridge.sort("position") }
@@ -244,7 +252,7 @@ Item {
                                 Column {
                                     x: s.compact||!s.showCovers?10:74; anchors.verticalCenter: parent.verticalCenter; width: parent.width-x-5
                                     Txt { width: parent.width; height: 19; text: (s.compact&&cell.m.patch?cell.m.role+"    ":"")+cell.m.name; font.weight: Font.DemiBold; color: cell.m.enabled?ui.ink:ui.muted }
-                                    Txt { width: parent.width; height: 16; visible: !s.compact; font.pixelSize: 11; color: cell.m.patch?ui.blue:cell.m.glossary?ui.green:ui.muted
+                                    Txt { width: parent.width; height: 16; visible: !s.compact; font.pixelSize: 11; color: cell.m.patch?ui.blue:cell.m.glossary?ui.blue:ui.muted
                                         text: (cell.m.steam?"Steam":ui.t("Локальный"))+(cell.m.patch?"    ↗  "+cell.m.role:cell.m.glossary?"    "+ui.t("Глоссарий")+" +"+ui.num(cell.m.glossary):"") }
                                 }
                             }
@@ -268,13 +276,19 @@ Item {
                         Component {
                             id: textCell
                             Txt {
+                                readonly property bool hasReuse: cell.index===4 && !!cell.m.glossary
+                                HoverHandler { id: leftHover }
+                                HoverHint { skin: lib.ui; hovered: leftHover.hovered && parent.hasReuse
+                                    label: ui.t("Осталось")+" "+ui.num(cell.m.left)+"  −  "+ui.t("Глоссарий")+" "+ui.num(cell.m.glossary)+"  =  "+ui.num(cell.m.left-cell.m.glossary) }
+
                                 leftPadding: lib.inset; rightPadding: lib.inset===5?4:7
+                                fontSizeMode: hasReuse?Text.HorizontalFit:Text.FixedSize; minimumPixelSize: 9
                                 font.pixelSize: cell.index>=5 || cell.index===1 && lib.inset===5?12:13
                                 wrapMode: !s.compact && (cell.index===5 || cell.index===8)?Text.WordWrap:Text.NoWrap
                                 maximumLineCount: s.compact?1:2
                                 horizontalAlignment: [3,4].includes(cell.index)?Text.AlignRight:Text.AlignLeft
-                                color: cell.index===5 ? (cell.m.group===3?ui.green:cell.m.group===1?ui.red:ui.muted) : cell.index>=8?ui.muted:ui.ink
-                                text: ["",cell.m.id,"",ui.num(cell.m.total),ui.num(cell.m.left),cell.m.status,ui.formatDate(cell.m.updated),ui.formatDate(cell.m.changed),cell.m.sources?cell.m.sources.split(", ").map(v=>ui.providerTitle(v)).join(", "):"—","•••"][cell.index]
+                                color: hasReuse ? ui.blue : cell.index===5 ? (cell.m.group===3?ui.green:cell.m.group===1?ui.red:ui.muted) : cell.index>=8?ui.muted:ui.ink
+                                text: ["",cell.m.id,"",ui.num(cell.m.total),hasReuse?ui.num(cell.m.left)+" → "+ui.num(cell.m.left-cell.m.glossary):ui.num(cell.m.left),cell.m.status,ui.formatDate(cell.m.updated),ui.formatDate(cell.m.changed),cell.m.sources?cell.m.sources.split(", ").map(v=>ui.providerTitle(v)).join(", "):"—","•••"][cell.index]
                             }
                         }
                     }

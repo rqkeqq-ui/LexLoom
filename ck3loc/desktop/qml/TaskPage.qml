@@ -126,7 +126,10 @@ Rectangle {
             Btn {
                 objectName: d.action==="restore" ? "taskRestore" : d.action==="remove" ? "taskRemove" : view.removalFiles ? "confirmRemovalFiles" : ""
                 primary: true; Layout.preferredWidth: 224; visible: !!d.action && !d.stopping
-                text: ui.t(view.actions[d.action]||""); enabled: !view.busy && (!view.selection || d.selected>0)
+                text: d.action==="export" && d.reuse?ui.t("Экспорт")+" + "+ui.t("Черновики"):
+                      d.action==="start" && (d.provider==="glossary" || d.provider==="external_llm")?
+                      ui.t("Создать черновики"):ui.t(view.actions[d.action]||"")
+                enabled: !view.busy && (!view.selection || d.selected>0)
                 onClicked: tasks.perform(d.action)
             }
         }

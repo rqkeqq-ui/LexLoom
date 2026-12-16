@@ -1,25 +1,41 @@
 ## English
 
-### New in 1.0.1
+### New in 1.0.2
 
-**Workshop search was about 14× faster in our CK3 comparison.** The same seven mods took 73.2 seconds through Steam Community and 5.2 seconds through Steamworks. Before we added the fallback ID search, a separate 127-mod run took 85.7 seconds without a rate-limit response. Results depend on Steam, its cache and your connection.
+**Check the glossary before sending text to a model.** If the library shows **3 → 2** under Remaining, three lines still need work and the glossary has a suggestion for one. The second number is an estimate after glossary reuse. Translation memory and game strings can reduce the outbound count further. A suggestion does not change your project or prove that a translation is active in the game.
 
-- **Search without an API key.** On Windows x64, start Steam and open **Russian patches → Mods to search**. With a supported CK3 installation, LexLoom reads results and dependencies through Steamworks. If the client is unavailable, it uses Steam Community. The progress line shows the search method and any wait before a retry.
-- **Resume after closing.** Completed checks and links stay available beyond 24 hours. An interrupted search resumes in the same game, language pair and playset. Pause keeps the queue paused. Stop clears the queue and keeps the results. Use **Update → Refresh dates** to check known items or **Search again** to repeat the search.
-- **Find renamed translations.** If the title search finds nothing, LexLoom also searches for the original Workshop ID and verifies the dependency. Earlier empty title-only checks can be searched again.
-- **See what will be installed.** Click **Select matches** to expand the selected groups. Blue marks your choices. Green shows a subscription or installation with a separate status for each. Check the compatibility and date warnings before subscribing. Increasing the allowed age gap keeps newer matches eligible.
-- **See downloads and coverage.** The library and translation list detect new Workshop downloads without a manual reindex. When an installed translation has a different title, LexLoom can use a confirmed Steam dependency and matching keys. It counts only usable lines and respects manual links and exclusions.
-- **Open the original mod.** Use **Workshop** in the original’s card. Each translation keeps its own link. **Refresh QR code** remains visible after a Steam sign-in code expires.
+#### From the library
+
+1. Select the mods you want. With no selection, the batch covers enabled originals in the current list. Choose a playset to limit sources to enabled mods. A linked translation contributes to coverage when it loads after the original.
+2. Click **Use glossary** beside search (the book icon on smaller screens) to preview local matches without a translation request. For a combined run, open the normal translation plan and choose a provider. Glossary reuse is on by default. You can turn it off for this plan.
+3. Compare the glossary, memory and game counts with the number going to the provider. Hover over the glossary count for a mod to see its sources. Click **Show lines and files** to compare the original, current translation, suggestion and source.
+4. Review the plan before starting. Local matches go to drafts. Only the remaining lines go to the provider. For external files, **Export + Drafts** exports the remainder and saves local suggestions as drafts. Review the drafts, apply selected lines to the project, then write game files separately.
+
+Mod-specific and global glossary entries use exact source text. Automatic matches from other mods require both the same key and the same original. Conflicting translations, placeholders and broken game tokens are excluded. LexLoom checks the plan again before starting. If a change affects the plan, refresh the preview.
+
+#### From an MCP client such as Codex
+
+1. Use `collection_report` to compare `remaining`, `glossary` and `after_glossary`. For a playset, pass `playset_id` and `playset_revision` together using the values from `collection_members`.
+2. Run `translation_preview` with the selected `ids`, `group="remaining"` and `provider="external_llm"`. Use `provider="glossary"` for local suggestions only. Set `use_glossary=false` to skip glossary reuse or `use_memory=false` to disable translation memory independently.
+3. Inspect `donors` per project and the overall `outbound` count. `reused` already includes `glossary`. Large plans return counts and a `plan_id` for paging. Use `plan_rows` with `include_reused=true` to review all suggestions.
+4. For an external model, read ordinary `plan_rows` pages and return only those rows via `agent_submit` in batches of up to 100. Preserve IDs, keys and tokens. Use offsets from the outbound pages, never from the full preview. If all selected lines are local, submit `rows=[]` at `offset=0`.
+5. Check the combined result with `agent_review` or open the MCP inbox in LexLoom. Create drafts, review and apply the chosen lines, then write separately. Automated assignments with glossary matches pause at draft review. Recreate older previews after updating.
+
+#### Workshop
+
+In **Search results**, the **Workshop** button next to a mod opens the original, even when the group is collapsed or empty. Each translation keeps its own link. Click **Mod**, **Total** or **Remaining** in the translation search table to sort. Click again to reverse the order. The selected mod stays selected. Rows with equal values keep their relative order.
+
+After an interrupted Steam subscription request, LexLoom briefly rechecks whether the worker is still running. If the result is unknown, check your subscriptions before retrying. The status check never resends the request.
 
 ### Install or update
 
-Extract the entire archive into a new folder. Open the file listed below. No Python installation is needed. The launcher filename has changed since 1.0.0. Projects, translations, settings and history remain in your existing user data folder. No project conversion is required.
+Extract the entire archive into a new folder. Open the file listed below. No Python installation is needed. Projects, translations, settings and history remain in your existing user data folder (`%LOCALAPPDATA%\ck3loc` on Windows or `~/ck3loc` on Linux and macOS, unless you set `CK3LOC_DATA`). No project conversion is required.
 
 | Platform | Archive | Open |
 |---|---|---|
-| Windows x64 | `LexLoom-1.0.1-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
-| Linux x64 | `LexLoom-1.0.1-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
-| macOS 14+ Apple Silicon | `LexLoom-1.0.1-darwin-arm64.zip` | `CK3LocalizationManager.app` |
+| Windows x64 | `LexLoom-1.0.2-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
+| Linux x64 | `LexLoom-1.0.2-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
+| macOS 14+ Apple Silicon | `LexLoom-1.0.2-darwin-arm64.zip` | `CK3LocalizationManager.app` |
 
 Each archive has a separate `.sha256` checksum. Linux (Ubuntu 22.04+ with a graphical desktop) and macOS support is preliminary. No commercial code signature. The macOS app is ad-hoc signed and has not been notarized.
 
@@ -29,26 +45,42 @@ The optional [Community Database](https://steamcommunity.com/sharedfiles/filedet
 
 ## Русский
 
-### Новое в 1.0.1
+### Новое в 1.0.2
 
-**Поиск русификаторов для CK3 в нашем тесте ускорился примерно в 14 раз.** На одних и тех же семи модах поиск через Steam Community занял 73,2 секунды, через Steamworks — 5,2 секунды. До добавления запасного поиска по ID в отдельном тесте 127 модов проверены за 85,7 секунды без срабатывания лимита. Скорость зависит от работы Steam, его кэша и соединения.
+**Сначала проверьте глоссарий, затем отправляйте текст модели.** Если в библиотеке в столбце «Осталось» показано **3 → 2**, работы требуют три строки, для одной из них есть предложение из глоссария. Второе число показывает прогноз после подстановки. Память переводов и строки игры могут дополнительно сократить объём отправки. Само предложение не меняет проект и не гарантирует, что перевод уже действует в игре.
 
-- **Поиск без API-ключа.** В Windows x64 запустите Steam и откройте **«Русификаторы → Искать для модов»**. При совместимой установке CK3 LexLoom получает результаты и зависимости через Steamworks. Если клиент недоступен, поиск продолжится через Steam Community. В строке прогресса видны способ поиска и время ожидания до повтора.
-- **Продолжение после закрытия.** Проверенные моды и ссылки сохраняются дольше суток. Прерванный поиск продолжится для той же игры, языковой пары и плейсета. Ручная пауза сохраняется. Кнопка «Остановить» очищает очередь и оставляет результаты. В меню **«Обновить»** выберите **«Обновить даты»** для известных переводов или **«Искать заново»** для повторного поиска.
-- **Поиск переводов с другим названием.** Если по названию ничего не найдено, LexLoom дополнительно ищет по ID оригинала и проверяет зависимость. Прежние пустые результаты поиска только по названию доступны для повторной проверки.
-- **Проверка перед подпиской.** Кнопка **«Выбрать подходящие»** раскрывает выбранные группы. Синим отмечены выбранные переводы, зелёным — подписки и установленные переводы с разными подписями. Перед подпиской проверьте дату и предупреждения о совместимости. При увеличении допустимого отставания свежие переводы остаются в подборе.
-- **Загрузки и подсчёт строк.** Библиотека и список русификаторов замечают новые загрузки Workshop без ручной переиндексации. Если название перевода отличается, LexLoom учитывает подтверждённую зависимость Steam и совпадение ключей. В зачёт идут только пригодные строки. Ручные связи и исключения сохраняются.
-- **Ссылка на оригинал.** Кнопка **Workshop** в карточке оригинала открывает страницу самого мода. У каждого перевода остаётся своя ссылка. После истечения кода входа в Steam доступна кнопка **«Обновить QR-код»**.
+#### Как пользоваться в библиотеке
+
+1. Отметьте нужные моды. Если ничего не отмечено, в массовый план попадут включённые оригиналы из текущего списка. Выберите плейсет, чтобы ограничить источники включёнными модами. Связанный русификатор учитывается в покрытии, когда загружается после оригинала.
+2. Нажмите **«По глоссарию»** возле поиска (значок книги в узком окне), чтобы посмотреть только локальные совпадения без запроса к переводчику. Для совместного перевода откройте обычный план и выберите провайдера. Глоссарий включён по умолчанию. Его можно отключить для этого плана.
+3. Сравните счётчики глоссария, памяти и строк игры с числом **«К отправке»**. Наведите указатель на число в столбце «Глоссарий», чтобы увидеть источники для мода. Нажмите **«Показать строки и файлы»**, чтобы сравнить оригинал, текущий перевод, предложение и источник.
+4. Проверьте план перед запуском. Локальные совпадения попадут в черновики. Провайдер получит только остаток. Для внешней LLM кнопка **«Экспорт + Черновики»** выгружает остаток и сохраняет локальные предложения в черновиках. Проверьте их, примените выбранные строки к проекту и отдельно запишите файлы игры.
+
+Для записей глоссария мода и общего глоссария нужен точный исходный текст. Для автоматического подбора из других модов должны совпасть и ключ, и оригинал. Противоречивые варианты, заглушки и переводы с повреждёнными игровыми кодами исключаются. Перед запуском LexLoom повторно проверяет план. Если данные изменились и это влияет на план, обновите предпросмотр.
+
+#### Как пользоваться через MCP, например в Codex
+
+1. Вызовите `collection_report`. Сравните текущий остаток `remaining`, число совпадений `glossary` и прогноз `after_glossary`. Для плейсета передайте вместе `playset_id` и `playset_revision` из `collection_members`.
+2. Запустите `translation_preview` с выбранными `ids`, `group="remaining"` и `provider="external_llm"`. Для одних локальных предложений используйте `provider="glossary"`. Параметр `use_glossary=false` отключает глоссарий, а `use_memory=false` отдельно отключает память переводов.
+3. Проверьте источники `donors` по проектам и общее число строк к отправке `outbound`. Счётчик `reused` уже включает `glossary`. Для больших планов возвращаются счётчики и `plan_id` для постраничного просмотра. Полный предпросмотр доступен через `plan_rows` с `include_reused=true`.
+4. Для внешней модели читайте обычные страницы `plan_rows` и возвращайте только эти строки через `agent_submit` порциями до 100 строк. Сохраняйте ID, ключи и игровые коды. Значение `offset` берите из страниц для отправки. Нумерация полного предпросмотра отличается. Если все выбранные строки нашлись локально, передайте `rows=[]` при `offset=0`.
+5. Проверьте общий результат через `agent_review` или откройте **«MCP → Входящие MCP»** в LexLoom. Создайте черновики, проверьте и примените выбранные строки, затем отдельно запишите файлы. Автоматические поручения с совпадениями из глоссария останавливаются на проверке черновика. После обновления создайте старые планы заново.
+
+#### Русификаторы
+
+В **«Результатах подбора»** кнопка **Workshop** напротив названия мода открывает оригинал, даже если группа свёрнута или переводов нет. У каждого русификатора остаётся своя ссылка. Нажмите **«Мод»**, **«Всего»** или **«Осталось»** в таблице поиска, чтобы отсортировать список. Повторный клик меняет направление. Выбранный мод сохраняется. Строки с одинаковыми значениями остаются в прежнем порядке.
+
+После обрыва запроса на подписку в Steam LexLoom повторно проверяет, работает ли ещё процесс. Если результат неизвестен, проверьте подписки перед повторной попыткой. Проверка статуса не отправляет запрос на подписку повторно.
 
 ### Установка и обновление
 
-Распакуйте архив целиком в новую папку. Откройте файл из таблицы. Устанавливать Python не нужно. Имя запускаемого файла изменилось по сравнению с 1.0.0. Проекты, переводы, настройки и история остаются в прежней папке пользовательских данных. Конвертация проектов не требуется.
+Распакуйте архив целиком в новую папку. Откройте файл из таблицы. Устанавливать Python не нужно. Проекты, переводы, настройки и история остаются в прежней папке пользовательских данных (`%LOCALAPPDATA%\ck3loc` на Windows или `~/ck3loc` на Linux и macOS, если не задана переменная `CK3LOC_DATA`). Конвертация проектов не требуется.
 
 | Платформа | Архив | Что открыть |
 |---|---|---|
-| Windows x64 | `LexLoom-1.0.1-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
-| Linux x64 | `LexLoom-1.0.1-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
-| macOS 14+ Apple Silicon | `LexLoom-1.0.1-darwin-arm64.zip` | `CK3LocalizationManager.app` |
+| Windows x64 | `LexLoom-1.0.2-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
+| Linux x64 | `LexLoom-1.0.2-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
+| macOS 14+ Apple Silicon | `LexLoom-1.0.2-darwin-arm64.zip` | `CK3LocalizationManager.app` |
 
 Для каждого архива приложена контрольная сумма `.sha256`. Поддержка Linux (Ubuntu 22.04+ с графическим рабочим столом) и macOS предварительная. Коммерческой подписи нет. На macOS используется локальная подпись ad hoc, нотариализация не проводилась.
 

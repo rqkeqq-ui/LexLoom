@@ -55,7 +55,9 @@ def _visible(library: Library, token: str, data: dict) -> dict:
         # Older servers did not hold a lock throughout execution.
         return visible_decision(library, token, data)
     try:
-        with _decision_lock(library, token):
+        # On Windows the worker's file lock can briefly outlive its launcher.
+        # Only the readback waits. Claiming or replaying an action stays nonblocking.
+        with _decision_lock(library, token).acquire(timeout=0.08, poll_interval=0.01):
             # The worker may have finished between the initial read and the lock.
             current = _object(library, 'decision', token=token)
             if current['state'] != 'claimed':
