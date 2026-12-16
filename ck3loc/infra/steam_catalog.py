@@ -281,7 +281,7 @@ def search(app_id: str, original: str, title: str, target: str, check: bool,
 
 
 def _search(app_id: str, original: str, title: str, target: str, check: bool,
-            batch: SearchBatch | None, client: httpx.Client | None) -> dict:
+            batch: SearchBatch | None, client: httpx.Client | None, *, by_id: bool = False) -> dict:
     app_id = str(app_id)
     title = ' '.join(title.split())[:120]
     if not title or not re.fullmatch('[1-9][0-9]{0,9}',app_id):
@@ -292,6 +292,8 @@ def _search(app_id: str, original: str, title: str, target: str, check: bool,
     queries = [base+' '+s for s in suffixes.get(target,[target])]+[base]
     if batch and batch.bulk and target == 'russian':
         queries = [base+' RU', base]
+    if by_id:
+        queries = [original]
     rows = {}
     relevant = set()
     words = set(tokens(title))
@@ -401,7 +403,7 @@ def _search(app_id: str, original: str, title: str, target: str, check: bool,
                 # fragment or a reference warrants a lookup, never automatic linking.
                 if batch and batch.bulk:
                     description = str(data.get('short_description', ''))
-                    if (family or words.intersection(tokens(name)) or original in description
+                    if (by_id or family or words.intersection(tokens(name)) or original in description
                             or base.casefold() in description.casefold()):
                         relevant.add(mid)
                 # Child IDs may be omitted even when the count is positive.
@@ -452,12 +454,18 @@ def _search(app_id: str, original: str, title: str, target: str, check: bool,
                                  'Совпадение названия · зависимость не найдена')
             except errors:
                 warnings.append('Не все зависимости доступны')
+    # A fork can keep the old translation name. Steam also indexes links in
+    # descriptions. A numeric hit is only a lead, never proof of a dependency.
+    ranked = [r for r in ranked if r['dependency'] or (not by_id and related(title,r['mod_name'],target)[1])]
     if limited or monotonic()<_retry_at:
         warnings = ['Steam ограничил частоту запросов']
+    elif (not by_id and check and not warnings and not ranked
+          and re.fullmatch('[1-9][0-9]{0,19}',original) and original not in {q['searchtext'] for q in queries}
+          and not (batch and batch.cancelled.is_set())):
+        return _search(app_id, original, title, target, check, batch, client, by_id=True)
     elif batch:
         batch.completed()
         if batch.cancelled.is_set():
             warnings = ['Поиск остановлен']
-    ranked = [r for r in ranked if r['dependency'] or related(title,r['mod_name'],target)[1]]
     ranked.sort(key=lambda r:(not r['dependency'],r['conflict'],not r['exact']))
     return dict(rows=ranked,warnings=list(dict.fromkeys(warnings)))

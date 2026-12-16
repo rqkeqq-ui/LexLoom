@@ -53,6 +53,8 @@ def _read_cache(library, mods, *, partial=False):
         with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as con:
             has_partial = partial and con.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='partial'").fetchone()
+            id_checks = con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='id_checks'").fetchone()
             for mid, mod in mods.items():
                 if mod.source != 'workshop' or mod.game != library.profile.id:
                     continue
@@ -60,7 +62,12 @@ def _read_cache(library, mods, *, partial=False):
                 try:
                     item = con.execute('SELECT checked,rows FROM results WHERE id=?', (key,)).fetchone()
                     if item:
-                        found[mid] = _safe_matches(json.loads(item[1]))
+                        rows = _safe_matches(json.loads(item[1]))
+                        # Empty title-only checks predate the Workshop ID fallback.
+                        # Keep positive results and let only those old misses run once more.
+                        if rows or (id_checks and con.execute(
+                                'SELECT 1 FROM id_checks WHERE id=?', (key,)).fetchone()):
+                            found[mid] = rows
                         dates[mid] = datetime.fromtimestamp(item[0]).date().isoformat()
                     if has_partial:
                         draft = con.execute('SELECT rows FROM partial WHERE id=?', (key,)).fetchone()
@@ -101,6 +108,9 @@ def _save_search(library, mod, rows, incomplete):
         else:
             con.execute('INSERT OR REPLACE INTO results VALUES(?,?,?)', (key, time.time(), json.dumps(rows)))
             con.execute('DELETE FROM partial WHERE id=?', (key,))
+            if not rows:
+                con.execute('CREATE TABLE IF NOT EXISTS id_checks(id TEXT PRIMARY KEY)')
+                con.execute('INSERT OR IGNORE INTO id_checks VALUES(?)', (key,))
     return rows
 
 
