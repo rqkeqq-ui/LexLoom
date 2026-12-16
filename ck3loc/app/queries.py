@@ -60,7 +60,9 @@ def installed_patch_summary(library: Library, mod: Mod, snapshot: Snapshot, mods
                 'SELECT mod_id FROM translation_providers WHERE provider_mod_id=? AND target_lang=?',
                 (mod.mod_id,snapshot.target))}
     from .matching import automatic
+    from .collection import cached
     from .projects import project_view
+    evidence = cached(library,installed)
     cfg = settings.load()
     views = {}
     snapshots = {mod.mod_id:snapshot}
@@ -71,9 +73,11 @@ def installed_patch_summary(library: Library, mod: Mod, snapshot: Snapshot, mods
             return snapshots.get(mid)
 
         for mid, original in installed.items():
-            if mid!=mod.mod_id and (mid in linked or _candidate(original,mod,snapshot.target)):
+            remote = evidence.get(mid,())
+            confirmed = any(r['mod_id']==mod.mod_id and r['dependency'] and not r['conflict'] for r in remote)
+            if mid!=mod.mod_id and (mid in linked or confirmed or _candidate(original,mod,snapshot.target)):
                 source = resolve(mid)
-                suggestion = automatic(original,source,installed.values(),resolve,cfg)
+                suggestion = automatic(original,source,installed.values(),resolve,cfg,workshop=remote)
                 views[mid] = project_view(mid,source,resolve,suggestion=suggestion)
     return patch_summary(mod, snapshot, installed, views)
 

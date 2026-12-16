@@ -103,7 +103,7 @@ def _compatibility(left: str, right: str) -> str:
     return 'same' if left==right else 'unknown'
 
 
-def translation_links(mod: Mod, snapshot: Snapshot, candidates: list[tuple[Mod,Snapshot]]) -> list[dict]:
+def translation_links(mod: Mod, snapshot: Snapshot, candidates: list[tuple[Mod,Snapshot]], *, workshop=()) -> list[dict]:
     """Test actual indexed key overlap without opening or creating any projects."""
     from ck3loc.core.community_db import discover_community_database
     from ck3loc.core.external_translations import ProviderCandidate, looks_like_translation_name
@@ -141,7 +141,7 @@ def translation_links(mod: Mod, snapshot: Snapshot, candidates: list[tuple[Mod,S
             chosen = row[0] if row else None
             manual_choice = bool(row and row[1])
     if chosen is None:
-        chosen = automatic(mod,snapshot,(peer for peer,_ in candidates),snapshots.get,cfg) or None
+        chosen = automatic(mod,snapshot,(peer for peer,_ in candidates),snapshots.get,cfg,workshop=workshop) or None
     for other, loc in candidates:
         if (other.mod_id == mod.mod_id or not loc.complete or not loc.target_keys
                 or (loc.game,loc.source,loc.target)!=(mod.game,snapshot.source,snapshot.target)):

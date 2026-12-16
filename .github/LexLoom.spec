@@ -43,7 +43,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='LexLoom',
+    name='CK3LocalizationManager',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -63,12 +63,12 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name='LexLoom',
+    name='CK3LocalizationManager',
 )
 
 
 import sys
 if sys.platform == 'darwin':
-    app = BUNDLE(coll, name='LexLoom.app',
+    app = BUNDLE(coll, name='CK3LocalizationManager.app',
                  bundle_identifier='io.github.rqkeqq-ui.lexloom',
                  info_plist={'NSHighResolutionCapable': True})

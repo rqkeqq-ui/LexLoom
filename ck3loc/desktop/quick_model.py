@@ -14,7 +14,7 @@ from PySide6.QtGui import QGuiApplication, QImage
 from PySide6.QtQuick import QQuickImageProvider
 
 from ck3loc import __version__
-from ck3loc.app import publication, workshop_requests
+from ck3loc.app import patch_resume, publication, workshop_requests
 from ck3loc.app.details import choose_link, compare_patch, configure, describe, translation_links
 from ck3loc.app.operations import (SelectionChanged, check_connection, connection, execute,
                                    matches_text, save_selection)
@@ -221,6 +221,9 @@ class Workspace(QObject):
         self.record_model = RecordList(self)
         self.hub_retry = QTimer(self,interval=1000,singleShot=True)
         self.hub_retry.timeout.connect(self._resume_patch)
+        self.workshop_timer = QTimer(self, interval=2500)
+        self.workshop_timer.timeout.connect(self._check_downloads)
+        self.workshop_timer.start()
         self.item_retry = QTimer(self,interval=1000,singleShot=True)
         self.item_retry.timeout.connect(self._search_item)
         self.offers = deque()
@@ -282,6 +285,7 @@ class Workspace(QObject):
                           coverageFormat=cfg.get('coverage_format','numbers'),
                           filters={},filterChoices=FILTERS,libraryPlan=False,
                           hubRows=[],hubLoading=False,hubSearching=False,hubPaused=False,hubNotice='',
+                          hubCurrent='',hubDone=0,hubTotal=0,
                           records=[],section='',loadingRecords=False,recordQuery='',recordPage=0,moreRecords=False,
                           steamSearching=False,steamStatus='',workshopRequests=[],workshopLoading=False,
                           uploading=False,backgroundItem='',authorKey='',authorTab='',authorPage={},myPublications=[],mineLoading=False,
@@ -337,6 +341,8 @@ class Workspace(QObject):
         # QML copies every nested list on notification. Keep complete plans in Python.
         data = self._data.copy()
         data.pop('lines', None)
+        if data['system']!='patchHub' and not data['hubReturn']:
+            data['hubRows'] = []
         if data['system']=='patchHub' or data['hubReturn']:
             members = self.playsets.get(self.playset,{}).get('entries')
             data['installedPatches'] = [
@@ -355,6 +361,7 @@ class Workspace(QObject):
                     matches = merge_candidates(row,local,row['matches'],owned, self.mods)
                     groups.append(dict(row,matches=matches,own=any(p['own'] for p in matches)))
                 data['hubRows'] = sorted(groups,key=lambda g:not g['own'])
+                data['hubExtras'] = self._hub_extras({r['id'] for r in groups},entries)
             elif data['system']=='records':
                 mod = self.mods.get(data['lookupId'] or data['active'])
                 ranked = rank_candidates(dict(modified=getattr(mod,'modified','')),data['records'],owned)
@@ -490,7 +497,31 @@ class Workspace(QObject):
                 return current, project_view(mid, library.read(folder) if disk else old,snapshots.get), disk
             self._submit('reconcile', key, read, 3)
 
+    def check_subscriptions(self):
+        if (self.state['system'] != 'patchHub' or self.state['hubSearching']
+                or not self.library or self.library.profile.id != 'ck3' or not self.library.vanilla
+                or self.checking_subscriptions or self.stop.is_set()):
+            return
+        from ck3loc.infra.steam_catalog_client import subscriptions
+        self.checking_subscriptions = True
+        self._submit('subscriptions','',subscriptions)
+
+    def _check_downloads(self):
+        if (not self.library or not self.state['complete'] or self.state['busy']
+                or self.state['active'] or self.state['system'] not in ('', 'patchHub')
+                or self.state['hubLoading'] or self.polling_downloads or self.stop.is_set()):
+            return
+        from ck3loc.app.workshop_changes import changes
+        self.polling_downloads = True
+        library, known, previous = self.library, self.mods.copy(), self.workshop_stamps
+        stop = self.stop
+        self._submit('downloads', '', lambda: changes(library, known, previous, stop.is_set))
+
     def _start_scan(self):
+        self.polling_downloads = False
+        self.checking_subscriptions = False
+        self._data['clientSubscriptions'] = []
+        self.workshop_stamps = None
         self._data.update(hubReturn=False,patchReturn=False,lookupFromHub=False,searchReturn=False)
         self.return_patch = None
         self.search_owned.clear()
@@ -498,9 +529,12 @@ class Workspace(QObject):
         self._data.update(workshopRequests=[],workshopLoading=False)
         self.hub_serial = getattr(self,'hub_serial',0)+1
         self.hub_pending = deque()
-        self.hub_retry.stop()
+        self.cancel_patch_requests()
+        self.hub_restore_checked = False
+        self.hub_rematch = False
         self.item_retry.stop()
-        self._data.update(hubRows=[],hubLoading=False,hubSearching=False,hubPaused=False,hubNotice='')
+        self._data.update(hubRows=[],hubLoading=False,hubSearching=False,hubPaused=False,hubNotice='',
+                          hubCurrent='',hubDone=0,hubTotal=0)
         if self.state['system']=='patchHub':
             self._data['system'] = ''
         self.match_pending = False
@@ -620,6 +654,40 @@ class Workspace(QObject):
             if kind == 'steamUpload':
                 self._emit(uploading=False)
             return
+        if kind == 'subscriptions':
+            self.checking_subscriptions = False
+            self._emit(clientSubscriptions=result if isinstance(result,list) else [])
+            return
+        if kind == 'downloads':
+            self.polling_downloads = False
+            if (isinstance(result, Exception) or self.state['busy'] or self.state['active']
+                    or self.state['system'] not in ('', 'patchHub') or self.state['hubLoading']):
+                return
+            self.workshop_stamps, added, removed = result
+            if not added and not removed:
+                return
+            if self.state['hubSearching']:
+                # Keep the active queue and its current request intact.
+                removed.difference_update(self.hub_pending)
+                removed.discard(self.state['hubCurrent'])
+            for mid in removed:
+                self.selected.discard(mid)
+                self.linked_mods.discard(mid)
+                for table in (self.mods,self.views,self.errors,self._row_cache,self.dates,self.providers):
+                    table.pop(mid,None)
+            for mod, view in added:
+                mid = mod.mod_id
+                self.mods[mid] = mod
+                self.errors.pop(mid,None)
+                self._receive(epoch,'view',mid,view)
+                version = self.cover_versions.get(mid,0)+1
+                self.cover_versions[mid] = version
+                self.cover_queue.append((mid,mod,version))
+            self._next_cover()
+            self.match_dirty = True
+            self._publish()
+            self.changed.emit()
+            return
         if kind == 'translationFolder':
             if key in self.mods and not isinstance(result, Exception):
                 self._open_library_folder(Path(self._output_path(result, key)), translation=True)
@@ -682,8 +750,21 @@ class Workspace(QObject):
                     if sync:
                         self.myPatches(True)
             return
-        if kind in ('hub','hubSearch'):
+        if kind=='hubDates':
             if self.state['system']!='patchHub' or key!=str(self.hub_serial):
+                return
+            if isinstance(result,Exception):
+                self._emit(hubLoading=False,hubNotice=str(result))
+                return
+            dates, count, ids = result
+            rows = [dict(r,matches=[dict(m,modified=dates.get(m['mod_id'],m['modified']))
+                                    for m in r['matches']]) if r['id'] in ids else r
+                    for r in self.state['hubRows']]
+            self._emit(hubLoading=False,hubRows=rows,
+                       hubNotice=tr('Обновлено дат')+f'  {len(dates)} / {count}')
+            return
+        if kind in ('hub','hubSearch'):
+            if key!=str(self.hub_serial) or (kind=='hub' and self.state['system']!='patchHub'):
                 return
             if kind=='hub':
                 if isinstance(result,Exception):
@@ -692,11 +773,18 @@ class Workspace(QObject):
                     old = {r['id']:r for r in self.state['hubRows']}
                     for row in result:
                         row['cover'] = self._thumbnail_url(row['id'])
+                        if row.get('warning'):
+                            row['warning'] = tr(row['warning'])
                         previous = old.get(row['id'])
                         if previous and (previous['checked'] or previous.get('warning')):
                             row.update(matches=previous['matches'],checked=previous['checked'],
                                        warning=previous.get('warning',''))
                     self._emit(hubLoading=False,hubRows=result)
+                    if self.state['complete'] and not self.hub_restore_checked:
+                        self.hub_restore_checked = True
+                        saved = patch_resume.load(self.library,self.playset,self.mods,result)
+                        if saved:
+                            self._begin_patch_search(**saved)
                 return
             if isinstance(result,Exception):
                 result = self.hub_current, [], [tr('Steam недоступен')]
@@ -705,21 +793,23 @@ class Workspace(QObject):
             mid,matches,warnings = result
             if mid != self.hub_current:
                 return
+            from datetime import date
+            if not warnings and (any(m['mod_id'] in self.mods for m in matches)
+                                 or getattr(self.views.get(mid),'inferred',False)):
+                self.hub_rematch = True
             warning = ' '.join(warnings)
             if warning:
                 self.hub_failed += 1
             self._data['hubRows'] = [
                 dict(r, matches=matches or (r['matches'] if warning else []),
+                     searchedOn=r.get('searchedOn','') if warning else date.today().isoformat(),
                      checked=not warning, warning=warning)
                 if r['id']==mid else r for r in self._data['hubRows']]
             if 'Steam ограничил частоту запросов' in warnings:
-                if mid in self.hub_retried:
-                    self._emit(hubSearching=False,hubPaused=False,hubCurrent='',
-                               hubNotice=tr('Лимит Steam. Повторите поиск позже.'))
-                    return
-                self.hub_retried.add(mid)
                 self.hub_pending.appendleft(mid)
                 self.hub_failed -= 1
+            self._data['hubCurrent'] = ''
+            self.save_patch_queue()
             self._next_patch()
             return
         if kind=='matched':
@@ -957,6 +1047,9 @@ class Workspace(QObject):
                 result = self._accept_search(result)
             from ck3loc.app.collection import combine
             rows = combine(self.local_matches, result['rows'], self.mods)
+            if result.get('refreshEvidence'):
+                self.match_dirty = True
+                self._publish()
             message = '    '.join(tr(w) for w in result['warnings']) or tr('Найдено в Steam')+'    '+str(len(result['rows']))
             if 'Steam ограничил частоту запросов' in result['warnings']:
                 if not self.item_retried:
@@ -1204,6 +1297,8 @@ class Workspace(QObject):
         stop = self.stop
         def find():
             from ck3loc.app.matching import automatic
+            from ck3loc.app.collection import cached
+            evidence = cached(library,mods) if patches else {}
             cfg = settings.load()
             result = {}
             snapshots = {mid:view.snapshot for mid,view in views.items()}
@@ -1213,8 +1308,10 @@ class Workspace(QObject):
                 if not patches and not v.inferred:
                     continue
                 if v.linked and not v.inferred:
+                    if v.linked_revision and v.linked not in snapshots:
+                        result[mid] = v,project_view(mid,v.snapshot,snapshots.get)
                     continue
-                choice = automatic(mods[mid],v.snapshot,patches,snapshots.get,cfg)
+                choice = automatic(mods[mid],v.snapshot,patches,snapshots.get,cfg,workshop=evidence.get(mid,()))
                 if choice!=v.linked or (choice and snapshots[choice].revision!=v.linked_revision):
                     result[mid] = v,project_view(mid,v.snapshot,snapshots.get,suggestion=choice)
             from ck3loc.app.term_index import TermIndex
@@ -1280,6 +1377,11 @@ class Workspace(QObject):
                           category=self.category,order=self.order,reverse=self.reverse)
         if previous != self.progress:
             self.progressChanged.emit()
+        if complete and not previous['complete'] and self.library and not self.state['system'] and not (
+                self.state['active'] or self.state['busy'] or self.hub_restore_checked):
+            if patch_resume.queue_path(self.library,self.playset).is_file():
+                self._open_hub()
+                return
         if complete and not previous['complete'] and self.library and self.state['system']=='patchHub':
             self.hub_refresh = True
             if not self.state['hubSearching']:
@@ -1296,6 +1398,7 @@ class Workspace(QObject):
         if key == self.playset or (key and key not in self.playsets):
             return
         self.playset = key
+        self.hub_restore_checked = False
         self._data.update(playset=key,setName=self.playsets.get(key,{}).get('name',''))
         self.changed.emit()
         self.selected.clear()
@@ -1921,8 +2024,14 @@ class Workspace(QObject):
             self.item_retry.start()
             return
         self._emit(steamSearching=True,steamStatus=tr('Поиск в Steam Workshop…'))
-        self._submit('steamSearch',str(serial),self._authenticated_search(
-            lambda: steam_catalog.search(*args)),1)
+        library, mod = self.library, self.mods[args[1]]
+        def search():
+            if args[4] and args[2] == mod.name and mod.source == 'workshop':
+                from ck3loc.app.collection import search_one
+                _, rows, warnings = search_one(library,mod)
+                return dict(rows=rows,warnings=warnings,refreshEvidence=not warnings)
+            return steam_catalog.search(*args)
+        self._submit('steamSearch',str(serial),self._authenticated_search(search),1)
 
     def _authenticated_search(self, search):
         session = getattr(self,'mine_session',None)
@@ -2004,7 +2113,9 @@ class Workspace(QObject):
                 if section=='derived':
                     rows = term_index.candidates() if term_index else ()
                 elif section=='links':
-                    rows = translation_links(mod,snapshot,candidates)
+                    from ck3loc.app.collection import cached
+                    evidence = cached(active,{mod.mod_id:mod})
+                    rows = translation_links(mod,snapshot,candidates,workshop=evidence.get(mod.mod_id,()))
                 elif section=='sources':
                     rows = [dict(kind='Steam Workshop' if kind=='workshop' else tr('Локальные моды'),
                                  path=str(path),game=game) for path,kind in active.roots]
@@ -2663,8 +2774,75 @@ class Workspace(QObject):
             return dict(publication.load(library,mod),prepared=prepare)
         self._submit('package',key,save,5)
 
+    def _hub_extras(self, originals: set[str], entries: dict) -> list[dict]:
+        """Show non-searchable library entries only in the desktop's All mods filter."""
+        extras = []
+        for mid, mod in self.mods.items():
+            if mid in originals or mid in self.hidden_mods or (self.playset and mid not in entries):
+                continue
+            view = self.views.get(mid)
+            if not view:
+                reason = 'Ошибка чтения' if self.finished else 'Индексация'
+            elif not view.snapshot.complete:
+                reason = 'Ошибка чтения'
+            elif view.snapshot.patch:
+                reason = 'Русификатор'
+            elif view.summary['eligible']:
+                continue  # Still loading the overview.
+            else:
+                reason = 'Технические' if view.snapshot.rows else 'Без локализации'
+            extras.append(dict(id=mid,name=mod.name,modified=mod.modified,cover=self._thumbnail_url(mid),
+                               excluded=tr(reason),matches=[],search_url='',eligible=0,translated=0,
+                               remaining=0,placeholder=0,stale=0,missing=0))
+        return extras
+
+    @Slot('QVariantList')
+    def refreshPatchDates(self, ids):
+        from ck3loc.app.collection import refresh_dates
+        if self.state['system']!='patchHub' or self.state['hubLoading'] or self.state['hubSearching']:
+            return
+        allowed = {r['id'] for r in self.state['hubRows'] if r['search_url'] and r['matches']}
+        mods = {k:self.mods[k] for k in ids if k in allowed and k in self.mods}
+        if not mods:
+            return
+        library = self.library
+        self.hub_serial += 1
+        self._emit(hubLoading=True,hubNotice=tr('Обновить даты'))
+        self._submit('hubDates',str(self.hub_serial),lambda:(*refresh_dates(library,mods),set(mods)),1)
+
+    def save_patch_queue(self, *, discard=False) -> None:
+        if not getattr(self,'hub_batch',None) or not self.library:
+            return
+        pending = list(self.hub_pending)
+        if self.state.get('hubCurrent'):
+            pending.insert(0,self.hub_current)
+        try:
+            patch_resume.save(self.library,self.hub_scope[0],self.mods,[] if discard else pending,
+                              total=self.hub_total,failed=self.hub_failed,paused=self.state['hubPaused'],
+                              progress=self.hub_batch.checkpoint() if pending and not discard else {})
+        except OSError:
+            self.note(tr('Кэш поиска недоступен'))
+
+    def _apply_search_evidence(self):
+        if self.hub_rematch:
+            self.hub_rematch = False
+            self.match_dirty = True
+            self._publish()
+
+    def cancel_patch_requests(self) -> None:
+        self.hub_retry.stop()
+        self.hub_pending.clear()
+        if getattr(self,'hub_batch',None):
+            self.hub_batch.close()
+        self.hub_batch = None
+
     def _open_hub(self, refresh=False):
         from ck3loc.app.collection import overview
+        if self.state['hubSearching']:
+            if self.hub_scope == (self.playset, frozenset(self.hidden_mods)):
+                self._emit(system='patchHub')
+                return
+            self.cancel_patch_requests()
         self.hub_refresh = False
         self.hub_serial += 1
         library,mods,views = self.library,self.mods.copy(),self.views.copy()
@@ -2676,12 +2854,15 @@ class Workspace(QObject):
                    hubNotice=self.state['hubNotice'] if refresh else '',hubSearching=False,hubPaused=False,hubCurrent='')
         cache = self.patch_counts.copy()
         self._submit('hub',str(self.hub_serial),lambda:overview(library,mods,views,counts,ids,cache),2)
+        if not refresh:
+            self.check_subscriptions()
 
     @Slot()
     def pausePatchSearch(self):
         if self.state['system'] != 'patchHub' or not self.state['hubSearching']:
             return
         self._emit(hubPaused=not self.state['hubPaused'])
+        self.save_patch_queue()
         if not self.state['hubPaused'] and not self.state.get('hubCurrent'):
             self._next_patch()
 
@@ -2690,16 +2871,31 @@ class Workspace(QObject):
         if self.state['system']!='patchHub' or self.state['hubLoading']:
             return
         if self.state['hubSearching']:
-            self.hub_pending.clear()
+            self.save_patch_queue(discard=True)
+            self.cancel_patch_requests()
             self.hub_serial += 1
             self._emit(hubSearching=False,hubPaused=False,hubCurrent='',hubNotice=tr('Поиск остановлен'))
+            self._apply_search_evidence()
             return
         eligible = {r['id'] for r in self.state['hubRows'] if r['search_url']}
-        self.hub_pending = deque(k for k in dict.fromkeys(ids) if k in eligible)
-        self.hub_failed = 0
-        self.hub_retried = set()
-        self.hub_total = len(self.hub_pending)
+        selected = [k for k in dict.fromkeys(ids) if k in eligible]
+        if selected:
+            self._begin_patch_search(selected,total=len(selected),bulk=len(selected)>1)
+
+    def _begin_patch_search(self, ids, *, total, bulk, failed=0, paused=False, progress=None):
+        from ck3loc.infra.steam_catalog import SearchBatch
+        self.hub_pending = deque(ids)
+        self.hub_failed = failed
+        self.hub_batch = SearchBatch(bulk=bulk)
+        if self.library.profile.id == 'ck3' and self.library.vanilla:
+            self.hub_batch.enable_native()
+        self.hub_batch.restore(progress or {})
+        self.hub_scope = self.playset, frozenset(self.hidden_mods)
+        self.hub_total = total
+        self.hub_restore_checked = True
+        self._data.update(hubTotal=total,hubDone=total-len(ids),hubPaused=paused,hubSearching=True,hubCurrent='')
         self.hub_serial += 1
+        self.save_patch_queue()
         self._next_patch()
 
     @Slot(str,str,int,result=bool)
@@ -2715,28 +2911,42 @@ class Workspace(QObject):
         from ck3loc.infra.steam_catalog import retry_seconds
         self.hub_retry.stop()
         from ck3loc.app.collection import search_one
+        self._data['hubDone'] = self.hub_total-len(self.hub_pending)
         if not self.hub_pending:
+            self.hub_batch.close()
+            self.hub_batch = None
             self._emit(hubSearching=False,hubPaused=False,hubCurrent='',hubNotice=(
                 tr('Проверено модов')+f'  {self.hub_total-self.hub_failed} / {self.hub_total}    '+
                 tr('Ошибки')+f'  {self.hub_failed}'))
-            if self.hub_refresh:
+            self._apply_search_evidence()
+            if self.hub_refresh and self.state['system']=='patchHub':
                 self._open_hub(refresh=True)
             return
         if self.state['hubPaused']:
-            self._emit(hubCurrent='',hubNotice=tr('На паузе')+f'    {self.hub_total-len(self.hub_pending)} / {self.hub_total}')
+            self.hub_batch.release_native()
+            self._emit(hubCurrent='',hubNotice=tr('На паузе'))
             return
         delay = retry_seconds()
         if delay:
-            self._emit(hubSearching=True,hubCurrent='',hubNotice=tr('Лимит Steam. Повтор через {seconds} с').format(seconds=delay))
+            name = self.mods[self.hub_pending[0]].name
+            notice = tr('Лимит Steam. Повтор через {seconds} с').format(seconds=delay)
+            batch = self.hub_batch
+            if batch.endpoint:
+                source = f'Steam (Retry-After {batch.retry_after:g}s)' if batch.retry_after else 'LexLoom'
+                stage = tr('Зависимости' if batch.endpoint == 'filedetails' else 'Поиск в Steam')
+                code = 'Steamworks 84' if batch.endpoint == 'steamworks' else 'HTTP 429'
+                notice += f"    {tr('Пауза')} — {source}    {stage}    {code} ×{batch.limits}"
+            self._emit(hubSearching=True,hubCurrent='',hubNotice=f'{notice}    {name}')
             self.hub_retry_serial = self.hub_serial
             self.hub_retry.start()
             return
         self.hub_current = self.hub_pending.popleft()
-        library,mod = self.library,self.mods[self.hub_current]
+        library,mod,batch = self.library,self.mods[self.hub_current],self.hub_batch
+        transport = 'Steamworks' if batch.native else 'Steam Community'
         self._emit(hubSearching=True,hubCurrent=self.hub_current,
-                   hubNotice=f'{self.hub_total-len(self.hub_pending)} / {self.hub_total}    {mod.name}')
+                   hubNotice=tr('Идёт поиск…')+f'    {transport}    {mod.name}')
         self._submit('hubSearch',str(self.hub_serial),self._authenticated_search(
-            lambda:search_one(library,mod)),1)
+            lambda:search_one(library,mod,batch)),1)
 
     @Slot(str)
     def copyConnection(self, field: str) -> None:
@@ -2768,9 +2978,16 @@ class Workspace(QObject):
         if self.state['system']=='patchHub' and name!='patchHub':
             self._data.update(authorKey='',authorTab='',authorPage={})
             self.report_serial += 1
-            self.hub_serial += 1
-            self.hub_pending.clear()
-            self._data.update(hubSearching=False,hubPaused=False,hubCurrent='',hubLoading=False,hubRows=[])
+            if self.state['hubSearching']:
+                # Finish the in-flight request, but send no more titles until explicit resume.
+                self.hub_retry.stop()
+                self._data.update(hubPaused=True)
+                self.save_patch_queue()
+                if not self.state['hubCurrent']:
+                    self._next_patch()
+            else:
+                self.hub_serial += 1
+                self._data.update(hubLoading=False,hubRows=[])
         if name=='patchHub' and not self.state['busy']:
             if self.library:
                 self._open_hub()

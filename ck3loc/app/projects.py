@@ -183,7 +183,10 @@ def installed_view(library: Library, mod, snapshot: Snapshot, mods: dict) -> Pro
         if mid in mods and mid not in cache:
             cache[mid] = library.read(mods[mid].path)
         return cache.get(mid)
-    suggested = automatic(mod,snapshot,mods.values(),resolve,settings.load())
+    from .collection import cached
+    evidence = cached(library,{mod.mod_id:mod})
+    suggested = automatic(mod,snapshot,mods.values(),resolve,settings.load(),
+                          workshop=evidence.get(mod.mod_id,()))
     return project_view(mod.mod_id,snapshot,resolve,suggestion=suggested)
 
 

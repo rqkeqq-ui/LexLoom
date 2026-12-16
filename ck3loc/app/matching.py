@@ -56,15 +56,20 @@ def dependency(mod: Mod, deps: tuple[str,...]) -> bool:
 
 
 def automatic(mod: Mod, snapshot: Snapshot, mods: Iterable[Mod],
-              resolve: Callable[[str], Snapshot | None], cfg: dict) -> str:
+              resolve: Callable[[str], Snapshot | None], cfg: dict, *, workshop=()) -> str:
     if not cfg['provider_detect'] or not snapshot.complete or not snapshot.rows or snapshot.patch:
         return ''
+    evidence = {row['mod_id']:row for row in workshop} if mod.source == 'workshop' else {}
     matches = []
     for peer in mods:
         if peer.game!=mod.game or peer.mod_id==mod.mod_id:
             continue
         direct = dependency(mod,peer.dependencies)
-        if not direct and (peer.dependencies or not related(mod.name,peer.name,snapshot.target)[0]):
+        remote = evidence.get(peer.mod_id, {}) if peer.source == 'workshop' else {}
+        if remote.get('conflict'):
+            continue
+        if not direct and (peer.dependencies or not (
+                remote.get('dependency') or related(mod.name,peer.name,snapshot.target)[0])):
             continue
         patch = resolve(peer.mod_id)
         if not patch or not patch.patch or (patch.game,patch.source,patch.target)!=(

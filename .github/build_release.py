@@ -30,12 +30,12 @@ def main() -> None:
     system = platform.system().lower()
     arch = platform.machine().lower().replace("amd64", "x86_64").replace("aarch64", "arm64")
     dist = ROOT / "dist"
-    package = dist / "LexLoom"
+    package = dist / "CK3LocalizationManager"
     if system == "darwin":
-        package = dist / "LexLoom.app" / "Contents" / "Resources"
-    executable = dist / "LexLoom" / ("LexLoom.exe" if system == "windows" else "LexLoom")
+        package = dist / "CK3LocalizationManager.app" / "Contents" / "Resources"
+    executable = dist / "CK3LocalizationManager" / ("CK3LocalizationManager.exe" if system == "windows" else "CK3LocalizationManager")
     if system == "darwin":
-        executable = dist / "LexLoom.app" / "Contents" / "MacOS" / "LexLoom"
+        executable = dist / "CK3LocalizationManager.app" / "Contents" / "MacOS" / "CK3LocalizationManager"
     if '--package-only' not in sys.argv:
         with tempfile.TemporaryDirectory() as temporary:
             data = Path(temporary)
@@ -68,13 +68,13 @@ def main() -> None:
     stem = dist / f"LexLoom-{__version__}-{system}-{arch}"
     if system == "darwin":
         subprocess.run(["codesign", "--force", "--deep", "--sign", "-",
-                        str(dist / "LexLoom.app")], check=True)
+                        str(dist / "CK3LocalizationManager.app")], check=True)
         archive = str(stem) + ".zip"
         subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent",
-                        str(dist / "LexLoom.app"), archive], check=True)
+                        str(dist / "CK3LocalizationManager.app"), archive], check=True)
     else:
         archive = shutil.make_archive(str(stem), "zip" if system == "windows" else "gztar",
-                                      root_dir=dist, base_dir="LexLoom")
+                                      root_dir=dist, base_dir="CK3LocalizationManager")
     path = Path(archive)
     from audit_bundle import audit_bundle
     audit_bundle(dist / ('LexLoom.app' if system == 'darwin' else 'LexLoom'), executable)

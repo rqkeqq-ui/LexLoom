@@ -170,6 +170,10 @@ def _stage(folder: Path, gallery: dict) -> Path:
     return staged
 
 
+class SearchLimited(OSError):
+    pass
+
+
 class Session:
     def __init__(self, sdk):
         self.sdk = sdk
@@ -220,6 +224,60 @@ class Session:
                                       callback, c.byref(failed))
                 or failed.value or response.result != 1):
             raise OSError('Steamworks result not confirmed')
+
+    def subscriptions(self) -> list[str]:
+        count = self.method('GetNumSubscribedItems', U32)(self.ugc)
+        if count > 100000:
+            raise OSError('Invalid subscription count')
+        if not count:
+            return []
+        ids = (U64 * count)()
+        received = self.method('GetSubscribedItems', U32, Ptr, U32)(self.ugc, ids, count)
+        if received != count:
+            raise OSError('Subscription list changed')
+        return [str(item) for item in ids if item and item != INVALID]
+
+    def search(self, text: str) -> list[dict]:
+        """SDK 1.46, first page of public CK3 items ranked by text relevance."""
+        if not isinstance(text, str) or not text.strip() or len(text) > 160 or '\0' in text:
+            raise ValueError('Invalid Workshop search')
+        create = self.method('CreateQueryAllUGCRequest', U64, Int, Int, U32, U32, U32)
+        handle = create(self.ugc, 11, 0, 0, int(APP), 1)
+        if handle == INVALID:
+            raise OSError('Steamworks query unavailable')
+        try:
+            if (not self.method('SetSearchText', Bool, U64, Str)(self.ugc, handle, text.encode())
+                    or not self.method('SetReturnChildren', Bool, U64, Bool)(self.ugc, handle, True)):
+                raise OSError('Incomplete search')
+            query = Query()
+            try:
+                self.wait(self.method('SendQueryUGCRequest', U64, U64)(self.ugc, handle), query, 3401)
+            except OSError:
+                if query.result == 84:  # k_EResultRateLimitExceeded
+                    raise SearchLimited from None
+                raise
+            if query.handle != handle or query.count > 50:
+                raise OSError('Invalid search response')
+            rows = []
+            read = self.method('GetQueryUGCResult', Bool, U64, U32, Ptr)
+            children = self.method('GetQueryUGCChildren', Bool, U64, U32, Ptr, U32)
+            for i in range(query.count):
+                row = Details()
+                if not read(self.ugc, handle, i, c.byref(row)) or row.result != 1:
+                    raise OSError('Incomplete search result')
+                if row.kind or row.app != int(APP) or row.banned or row.visibility != 0:
+                    continue
+                if row.num_children > 10000:
+                    raise OSError('Invalid dependency count')
+                ids = (U64 * row.num_children)()
+                if row.num_children and not children(self.ugc, handle, i, ids, len(ids)):
+                    raise OSError('Missing dependencies')
+                rows.append(dict(publishedfileid=str(row.item), title=row.title.decode(errors='replace'),
+                                 consumer_appid=APP, file_type=0, time_updated=row.updated,
+                                 num_children=len(ids), children=list(map(str, ids))))
+            return rows
+        finally:
+            self.method('ReleaseQueryUGCRequest', Bool, U64)(self.ugc, handle)
 
     @contextmanager
     def query(self, item):
@@ -394,6 +452,30 @@ def execute(sdk, owner: str, app: str, item: str, proof=None, tags=None,
     return actual
 
 
+def _search_main() -> None:
+    """Read-only protocol. No mutation requests or credentials on this channel."""
+    try:
+        config = json.loads(sys.stdin.buffer.readline())
+        sdk = _library(Path(config['directory']))
+        if not _bind(sdk, 'SteamAPI_Init', Bool)():
+            raise OSError('Steamworks init failed')
+        try:
+            session = Session(sdk)
+            for line in sys.stdin.buffer:
+                session.account(config['owner'])
+                try:
+                    title = json.loads(line)
+                    rows = session.subscriptions() if title is None else session.search(title)
+                except SearchLimited:
+                    print('\nLEXLOOM:84', flush=True)
+                    continue
+                print('\nLEXLOOM:' + json.dumps(rows), flush=True)
+        finally:
+            _bind(sdk, 'SteamAPI_Shutdown', None)()
+    except Exception:
+        print('\nLEXLOOM:null', flush=True)
+
+
 def _main() -> None:
     try:
         request = json.load(sys.stdin)
@@ -412,4 +494,7 @@ def _main() -> None:
 
 
 if __name__ == '__main__':
-    _main()
+    if sys.argv[1:] == ['--search']:
+        _search_main()
+    else:
+        _main()

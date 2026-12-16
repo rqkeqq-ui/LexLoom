@@ -131,7 +131,10 @@ Popup {
                     text:ui.t("Логин и пароль")
                     onClicked:workshopAccount.choosePassword() }
                 Btn { objectName:"chooseCommunityQR"; chosen:!popup.info.credentials
-                    text:ui.t(popup.info.qr?"Обновить QR-код":"QR-код")
+                    enabled:!chosen || !popup.info.busy || !!popup.info.qr
+                    primary:chosen && !popup.info.busy
+                    symbol:chosen?"refresh":""
+                    text:ui.t(chosen?"Обновить QR-код":"QR-код")
                     onClicked:{ workshopAccount.disconnect_session(); workshopAccount.login() } }
             }
             Caption { text:popup.info.pending.length?ui.t("Отменить подписку на предмет Steam?")+"  "+popup.info.pending.join(", "):

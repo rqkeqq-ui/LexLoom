@@ -30,9 +30,9 @@ Download the archive for your system from GitHub Releases. Extract **all files**
 
 | System | Download | Open |
 | --- | --- | --- |
-| Windows x64 | `LexLoom-1.0.0-windows-x86_64.zip` | `LexLoom.exe` |
-| Linux x64 | `LexLoom-1.0.0-linux-x86_64.tar.gz` | `LexLoom` |
-| macOS Apple Silicon | `LexLoom-1.0.0-darwin-arm64.zip` | `LexLoom.app` |
+| Windows x64 | `LexLoom-1.0.1-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
+| Linux x64 | `LexLoom-1.0.1-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
+| macOS Apple Silicon | `LexLoom-1.0.1-darwin-arm64.zip` | `CK3LocalizationManager.app` |
 
 On macOS you can move the app to Applications. Linux requires a graphical desktop and the system graphics libraries. Check the release notes for platform requirements. Current builds have no commercial publisher signature; macOS is not notarized. Intel Macs do not have a native build in this release.
 

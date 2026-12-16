@@ -68,6 +68,12 @@ class Workbench(QMainWindow):
         self.quick.setFocus()
         self.bridge.choose(game)
         self.community.restore_on_start()
+        QGuiApplication.instance().applicationStateChanged.connect(self._steam_focus)
+
+    def _steam_focus(self, state):
+        from PySide6.QtCore import Qt
+        if state == Qt.ApplicationActive:
+            self.bridge.check_subscriptions()
 
     @Slot()
     def sync_frame(self):
@@ -164,6 +170,8 @@ class Workbench(QMainWindow):
             return
         self.community.disconnect_session()
         self.steam.shutdown()
+        self.bridge.save_patch_queue()
+        self.bridge.cancel_patch_requests()
         self.bridge.stop.set()
         self.bridge.timer.stop()
         # Release the scene on the GUI thread while its context objects still exist.

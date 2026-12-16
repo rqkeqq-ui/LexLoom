@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime, timezone
 import hashlib
 import json
 import re
@@ -31,7 +31,7 @@ def _safe_matches(rows):
         modified = r.get('modified','')
         if modified:
             modified = date.fromisoformat(modified).isoformat()
-        matches.append(dict(mod_id=mid,mod_name=str(r['mod_name'])[:260],modified=modified,
+        matches.append(dict(mod_id=mid,mod_name=str(r.get('mod_name') or 'Workshop '+mid)[:260],modified=modified,
                             source='workshop',installed=False,covered=None,additional=None,
                             effective=None,patch=None,total=None,supported='',compatibility='unknown',
                             suggested=True,reason=str(r.get('reason') or '')[:260],
@@ -43,38 +43,116 @@ def _safe_matches(rows):
     return matches
 
 
-def cached(library, mods):
+def _read_cache(library, mods, *, partial=False):
+    """Keep title-v2 records readable. An empty successful search is a result too."""
     path = _cache(library)
-    found = {}
-    if path.is_file():
-        try:
-            with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as con:
-                for mid,mod in mods.items():
-                    item = con.execute('SELECT rows FROM results WHERE id=? AND checked>?',
-                                       (_key(library,mod),time.time()-86400)).fetchone()
+    found, dates, unfinished = {}, {}, set()
+    if not path.is_file():
+        return found, dates, unfinished
+    try:
+        with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as con:
+            has_partial = partial and con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='partial'").fetchone()
+            for mid, mod in mods.items():
+                if mod.source != 'workshop' or mod.game != library.profile.id:
+                    continue
+                key = _key(library, mod)
+                try:
+                    item = con.execute('SELECT checked,rows FROM results WHERE id=?', (key,)).fetchone()
                     if item:
-                        found[mid] = _safe_matches(json.loads(item[0]))
-        except (sqlite3.Error,TypeError,AttributeError,KeyError,ValueError):
-            pass
-    return found
+                        found[mid] = _safe_matches(json.loads(item[1]))
+                        dates[mid] = datetime.fromtimestamp(item[0]).date().isoformat()
+                    if has_partial:
+                        draft = con.execute('SELECT rows FROM partial WHERE id=?', (key,)).fetchone()
+                        if draft:
+                            found[mid] = _safe_matches(json.loads(draft[0]))
+                            unfinished.add(mid)
+                except (TypeError, AttributeError, KeyError, ValueError, OverflowError, OSError):
+                    continue
+    except sqlite3.Error:
+        pass
+    return found, dates, unfinished
 
 
-def search_one(library, mod):
+def cached(library, mods):
+    return _read_cache(library, mods)[0]
+
+
+def _save_search(library, mod, rows, incomplete):
+    path = _cache(library)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = _key(library, mod)
+    with closing(sqlite3.connect(path)) as con, con:
+        con.execute('CREATE TABLE IF NOT EXISTS results(id TEXT PRIMARY KEY, checked REAL, rows TEXT)')
+        con.execute('CREATE TABLE IF NOT EXISTS partial(id TEXT PRIMARY KEY, rows TEXT)')
+        if incomplete:
+            # Partial pages must not erase a verified dependency or a previous match.
+            previous = con.execute('SELECT rows FROM partial WHERE id=?', (key,)).fetchone()
+            if not previous:
+                previous = con.execute('SELECT rows FROM results WHERE id=?', (key,)).fetchone()
+            if previous:
+                known = {r['mod_id']:r for r in _safe_matches(json.loads(previous[0]))}
+                for row in rows:
+                    if row['mod_id'] not in known or row['dependency'] or row['conflict']:
+                        known[row['mod_id']] = row
+                rows = _safe_matches(known.values())
+            if rows:
+                con.execute('INSERT OR REPLACE INTO partial VALUES(?,?)', (key, json.dumps(rows)))
+        else:
+            con.execute('INSERT OR REPLACE INTO results VALUES(?,?,?)', (key, time.time(), json.dumps(rows)))
+            con.execute('DELETE FROM partial WHERE id=?', (key,))
+    return rows
+
+
+def refresh_dates(library: Library, mods: dict) -> tuple[dict, int]:
+    """Refresh only known Workshop IDs. Never promote a date check to a full search."""
+    from ck3loc.core.workshop_api import fetch_details
+
+    saved, _, _ = _read_cache(library, mods, partial=True)
+    ids = list(dict.fromkeys(r['mod_id'] for group in saved.values() for r in group))
+    dates = {}
+    for offset in range(0, len(ids), 80):
+        chunk = ids[offset:offset+80]
+        details = fetch_details(chunk)
+        for mid in chunk:
+            item = details.get(mid)
+            if (not item or not item.result_ok or item.item_id != mid
+                    or item.app_id != str(library.profile.app_id) or not item.time_updated):
+                continue
+            try:
+                dates[mid] = datetime.fromtimestamp(item.time_updated, timezone.utc).date().isoformat()
+            except (ValueError, OverflowError, OSError):
+                continue
+    if dates:
+        with closing(sqlite3.connect(_cache(library))) as con, con:
+            con.execute('BEGIN IMMEDIATE')
+            for table in ('results', 'partial'):
+                if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                    continue
+                for mid in saved:
+                    key = _key(library, mods[mid])
+                    item = con.execute(f'SELECT rows FROM {table} WHERE id=?', (key,)).fetchone()
+                    if not item:
+                        continue
+                    rows = json.loads(item[0])
+                    for row in rows:
+                        if row['mod_id'] in dates:
+                            row['modified'] = dates[row['mod_id']]
+                    con.execute(f'UPDATE {table} SET rows=? WHERE id=?', (json.dumps(rows),key))
+    return dates, len(ids)
+
+
+def search_one(library, mod, batch=None):
     from ck3loc.infra import steam_catalog
     if mod.source!='workshop' or mod.game!=library.profile.id or not mod.mod_id.isdecimal():
         raise ValueError('Нужно публичное название Workshop')
-    result = steam_catalog.search(library.profile.app_id,mod.mod_id,mod.name,library.target,True)
+    args = library.profile.app_id,mod.mod_id,mod.name,library.target,True
+    result = steam_catalog.search(*args, batch) if batch else steam_catalog.search(*args)
     rows = _safe_matches(result['rows'])
-    if not result['warnings']:
-        path = _cache(library)
-        path.parent.mkdir(parents=True,exist_ok=True)
-        try:
-            with closing(sqlite3.connect(path)) as con, con:
-                con.execute('CREATE TABLE IF NOT EXISTS results(id TEXT PRIMARY KEY, checked REAL, rows TEXT)')
-                con.execute('INSERT OR REPLACE INTO results VALUES(?,?,?)',
-                            (_key(library,mod),time.time(),json.dumps(rows)))
-        except sqlite3.Error:
-            result['warnings'].append('Кэш поиска недоступен')
+    try:
+        rows = _save_search(library,mod,rows,bool(result['warnings']))
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError):
+        result['warnings'].append('Кэш поиска недоступен')
     return mod.mod_id,rows,result['warnings']
 
 
@@ -188,7 +266,7 @@ def _candidates(snapshots, mods, mod, remote, entries, *, suggested_only):
     if not source.complete:
         raise ValueError('Incomplete index')
     peers = [(mods[mid], snap) for mid, snap in snapshots.items() if mid != mod.mod_id]
-    local = translation_links(mod, source, peers)
+    local = translation_links(mod, source, peers, workshop=remote)
     if suggested_only:
         online = {r['mod_id'] for r in remote}
         local = [r for r in local if r['suggested'] or r['mod_id'] in online]
@@ -312,10 +390,11 @@ def merge_candidates(original: dict, local: list[dict], remote: list[dict], owne
     return rank_candidates(original, combine(local, remote, mods), owned)
 
 
-def installed_candidates(mod, view, patches, target, cache=None):
+def installed_candidates(mod, view, patches, target, cache=None, workshop=()):
     from .details import translation_links
     from .matching import dependency, related
-    peers = [(p,s) for p,s in patches if p.mod_id==view.linked or dependency(mod,p.dependencies)
+    confirmed = {r['mod_id'] for r in workshop if r['dependency'] and not r['conflict']}
+    peers = [(p,s) for p,s in patches if p.mod_id in confirmed or p.mod_id==view.linked or dependency(mod,p.dependencies)
              or related(mod.name,p.name,target)[1]]
     if not peers:
         return []
@@ -338,8 +417,8 @@ def installed_candidates(mod, view, patches, target, cache=None):
                      usable=patch_count(view,snapshot,cache),
                      effective=view.summary['external'],total=view.summary['eligible'],
                      url=workshop_page_url(peer.mod_id) if peer.source=='workshop' else '')]
-    return [r for r in translation_links(mod,view.snapshot,peers)
-            if r['installed'] and (r['linked'] or r['dependency'] or r['known']
+    return [r for r in translation_links(mod,view.snapshot,peers,workshop=workshop)
+            if r['installed'] and (r['mod_id'] in confirmed or r['linked'] or r['dependency'] or r['known']
                                    or (r.get('exact') and r.get('additional')))]
 
 
@@ -359,7 +438,7 @@ def patch_date_fits(original: str, patch: str, months: int) -> bool:
 
 def overview(library, mods, views, counts, ids=None, cache=None):
     rows = []
-    saved = cached(library,mods)
+    saved, dates, unfinished = _read_cache(library,mods,partial=True)
     patches = [(mods[k],v.snapshot) for k,v in views.items() if k in mods and v.snapshot.patch and v.snapshot.complete]
     for mid in sorted(ids if ids is not None else mods):
         if mid not in mods:
@@ -374,8 +453,9 @@ def overview(library, mods, views, counts, ids=None, cache=None):
         url = 'https://steamcommunity.com/workshop/browse/?'+query if mod.source=='workshop' else ''
         rows.append(dict(id=mid,name=mod.name,linked=view.linked or '',modified=mod.modified,
                          workshopDate=mod.workshop_date,
-                         localPatches=installed_candidates(mod,view,patches,library.target,cache),
-                         matches=saved.get(mid,[]),checked=mid in saved,
+                         localPatches=installed_candidates(mod,view,patches,library.target,cache,saved.get(mid,())),
+                         matches=saved.get(mid,[]),checked=mid in saved and mid not in unfinished,
+                         searchedOn=dates.get(mid,''),warning='Поиск не завершён' if mid in unfinished else '',
                          linked_name=patch.name if patch else '',linked_date=patch.modified if patch else '',
                          glossary=counts.get(mid,0),search_url=url,**view.summary))
     return sorted(rows,key=lambda r:(-r['remaining'],r['name'].casefold(),r['id']))

@@ -82,18 +82,20 @@ class TermIndex:
 
 def installed_views(library: Library, *, positions: dict[str, int] | None = None) -> tuple[dict,dict]:
     from .matching import automatic
+    from .collection import cached
     from ck3loc.core import settings
     mods = {m.mod_id:m for m in library.iter_mods() if positions is None or m.mod_id in positions}
     with library.batch() as reader:
         snapshots = {mid:reader.read(mod.path) for mid,mod in mods.items()}
     patches = [mods[mid] for mid,snap in snapshots.items() if snap.patch]
     cfg = settings.load()
+    evidence = cached(library,mods) if patches else {}
     views = {}
     for mid,snap in snapshots.items():
         def resolve(peer: str, original=mid):
             if positions is not None and positions.get(peer, 0) <= positions[original]:
                 return None
             return snapshots.get(peer)
-        suggestion = automatic(mods[mid],snap,patches,resolve,cfg) if patches else ''
+        suggestion = automatic(mods[mid],snap,patches,resolve,cfg,workshop=evidence.get(mid,())) if patches else ''
         views[mid] = project_view(mid,snap,resolve,suggestion=suggestion)
     return mods,views

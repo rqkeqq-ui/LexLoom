@@ -18,7 +18,17 @@ Item {
     onPinnedChanged: notice=""
     property bool byName: false
     property string notice: ""
-    property var filtered: (s.hubRows||[]).filter(r=>
+    readonly property var allRows: (s.hubRows||[]).concat(s.hubExtras||[])
+    readonly property var searchable: rows.filter(r=>r.search_url && r.remaining)
+    readonly property int checkedCount: searchable.filter(r=>r.checked).length
+    function status(r) {
+        if (r.excluded) return r.excluded
+        if (s.hubSearching && s.hubCurrent===r.id) return ui.t("Идёт поиск…")
+        if (r.warning) return r.warning
+        if (!r.search_url) return ui.t("Локальный")
+        return r.checked?ui.t("В Steam совпадений не найдено"):ui.t("Не проверено")
+    }
+    property var filtered: (scope.currentIndex===4?allRows:(s.hubRows||[])).filter(r=>
         (!query || (r.name+" "+r.id).toLowerCase().includes(query)) &&
         [r.remaining>0,r.translated===0,!!r.linked,r.matches.length>0,true][scope.currentIndex])
     property var rows: byName?filtered.slice().sort((a,b)=>a.name.localeCompare(b.name)):filtered
@@ -55,7 +65,7 @@ Item {
         }
         returnTo=null
     }
-    property var publicIds: rows.filter(r=>r.search_url && r.remaining && !r.checked).map(r=>r.id)
+    property var publicIds: searchable.filter(r=>!r.checked).map(r=>r.id)
     component Badge: Rectangle {
         required property string label
         implicitWidth: Math.min(hub.width/4,tag.implicitWidth+24); implicitHeight:36; radius:8; color:hub.ui.ghost
@@ -73,7 +83,7 @@ Item {
         width:Math.min(750,hub.width-24); height:Math.min(702,hub.height-24)
         padding:20; modal:true; focus:true
         background:Panel {}
-        function show(results) {
+        function show(results, repeat=false) {
             delay.stop()
             selection.results=results
             const items=[]
@@ -83,7 +93,7 @@ Item {
                 selection.expanded=[]
                 selection.autoUsed=false
             } else {
-                const allowed=new Set(hub.publicIds)
+                const allowed=new Set(repeat?hub.searchable.map(r=>r.id):hub.publicIds)
                 for(const r of hub.rows) if(allowed.has(r.id))
                     items.push({key:r.id,id:r.id,name:r.name,remaining:r.remaining})
             }
@@ -115,9 +125,11 @@ Item {
             property bool uninstalledOnly:false
             property bool chosenOnly:false
             property var expanded:[]
-            readonly property var groups: (hub.byName?hub.s.hubRows.slice().sort((a,b)=>a.name.localeCompare(b.name)):hub.s.hubRows)
-                .filter(r=>(r.matches.length || r.checked || r.warning) && (!uninstalledOnly || !r.matches.some(subscribed))
+            readonly property var visibleGroups: (hub.byName?hub.s.hubRows.slice().sort((a,b)=>a.name.localeCompare(b.name)):hub.s.hubRows)
+                .filter(r=>(r.matches.length || r.checked || r.warning || r.remaining) && (!uninstalledOnly || !r.matches.some(subscribed))
                     && (!chosenOnly || r.matches.some(m=>available(m) && keys.includes(r.id+"/"+m.mod_id))))
+            readonly property var groups: visibleGroups.filter(r=>r.matches.length)
+                .concat(visibleGroups.filter(r=>!r.matches.length))
             readonly property int groupCount:groups.length
             readonly property int visibleCount:groups.reduce((n,r)=>n+1+(expanded.includes(r.id)?r.matches.length:0),0)
             function expandGroup(id) {
@@ -125,14 +137,34 @@ Item {
             }
             function subscribed(m) {
                 const state=states[hub.s.appId+"/"+m.mod_id]
-                return m.installed || state==="already" || state==="subscribed"
+                return m.installed || state==="already" || state==="subscribed" ||
+                    ((!state || state==="unknown") && (hub.s.clientSubscriptions||[]).includes(m.mod_id))
             }
             function available(m) {
                 const state=states[hub.s.appId+"/"+m.mod_id]
-                return !m.installed && (!state || state==="absent" || state==="unsubscribed")
+                return !subscribed(m) && (!state || state==="absent" || state==="unsubscribed")
                     && /^[1-9][0-9]{0,19}$/.test(m.mod_id)
             }
             function selectSuitable() {
+                updateSelection(false)
+                if (keys.length) {
+                    expanded=Array.from(new Set(keys.map(k=>k.split("/")[0])))
+                    const first=groups.findIndex(g=>expanded.includes(g.id))
+                    if(first>=0) groupList.positionViewAtIndex(first,ListView.Beginning)
+                }
+            }
+            function installation(m) {
+                return m.installed?ui.t("Установлен"):subscribed(m)?ui.t("Подписка оформлена"):""
+            }
+            Connections {
+                target:hub
+                function onSChanged() {
+                    if(!selection.results || !selection.keys.length || hub.s.hubLoading) return
+                    const valid=selection.validKeys(selection.keys)
+                    if(valid.length!==selection.keys.length) selection.keys=valid
+                }
+            }
+            function updateSelection(keepOnly) {
                 const picks=validKeys(keys.filter(k=>!automaticKeys.includes(k)))
                 const selected=[]
                 const occupied=new Set(picks.map(k=>k.split("/")[0]))
@@ -140,17 +172,23 @@ Item {
                     if(occupied.has(r.id) || r.matches.some(subscribed) || r.warning) continue
                     const candidates=r.matches.filter(m=>available(m) && !m.conflict && m.dependency &&
                         m.compatibility!=="different" && bridge.patchDateFits(r.workshopDate||"",m.modified||"",age.value))
-                    if(candidates.length===1) selected.push(r.id+"/"+candidates[0].mod_id)
+                    // Steam dates are ISO calendar days. Older alternatives must
+                    // never displace a unique newest match as the range widens.
+                    candidates.sort((a,b)=>b.modified.localeCompare(a.modified))
+                    if(!candidates.length || (candidates.length>1 && candidates[0].modified===candidates[1].modified)) continue
+                    const key=r.id+"/"+candidates[0].mod_id
+                    if(!keepOnly || automaticKeys.includes(key)) selected.push(key)
                 }
-                autoUsed=selected.length===0
+                autoUsed=!keepOnly && selected.length===0
                 automaticKeys=selected
                 keys=picks.concat(selected)
             }
             function url(id) { return "https://steamcommunity.com/sharedfiles/filedetails/?id="+id }
-            function detail(m) {
+            function detail(m) { return describe(m,false) }
+            function describe(m, compact) {
                 const state=m.conflict?"Другая зависимость":m.compatibility==="different"?"Другая версия":
                     m.older?"Старее оригинала":m.recommended?"Рекомендуется":m.dependency?"Зависимость подтверждена":"Проверить совместимость"
-                return [m.own?ui.t("Моя публикация"):"",m.installed?ui.t("Установлен"):"",
+                return [m.own?ui.t("Моя публикация"):"",compact?"":installation(m),
                     m.active===true?ui.t("Активен"):m.active===false?ui.t("Отключён"):"",
                     ui.t(state),m.dependency && state!=="Зависимость подтверждена"?ui.t("Зависимость подтверждена"):"",
                     m.recommended?ui.t("Версия и ключи совпадают"):"",
@@ -183,9 +221,9 @@ Item {
                 Badge { label:ui.t("Выбрано")+" "+ui.num(selection.keys.length)+(selection.results?"":" / "+ui.num(selection.choices.length)) }
             }
             Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:ui.muted; elide:Text.ElideNone
-                text:selection.results?ui.t("Модов с вариантами")+" "+hub.s.hubRows.filter(r=>r.matches.length).length+
-                     "    "+ui.t("Вариантов")+" "+hub.candidateCount+"    "+ui.t("Автовыбор требует единственной подтверждённой зависимости."):ui.t(
-                    "Steam получит названия выбранных модов и ID игры. Поиск не оформляет подписку.") }
+                text:selection.results?ui.t("В списке")+" "+selection.groupCount+"    "+ui.t("Модов с вариантами")+" "+hub.s.hubRows.filter(r=>r.matches.length).length+
+                     "    "+ui.t("Вариантов")+" "+hub.candidateCount+"    "+ui.t("Выбирается самый свежий подтверждённый вариант. При равных датах выберите вручную."):ui.t(
+                    "Steam получит названия выбранных модов и ID игры. Поиск не оформляет подписку. После перезапуска поиск продолжится автоматически.") }
             RowLayout {
                 Btn { visible:!selection.results; text:ui.t("Выбрать все"); onClicked:selection.keys=selection.choices.map(x=>x.key) }
                 Btn { objectName:"onlyMissing"; visible:selection.results; chosen:selection.uninstalledOnly
@@ -203,10 +241,7 @@ Item {
                 SpinBox {
                     onValueChanged: {
                         selection.autoUsed=false
-                        if(selection.automaticKeys.length) {
-                            selection.keys=selection.keys.filter(k=>!selection.automaticKeys.includes(k))
-                            selection.automaticKeys=[]
-                        }
+                        if(selection.results && selection.automaticKeys.length) selection.updateSelection(true)
                     }
                     id:age; objectName:"patchMonths"; from:0; to:120; editable:true
                     Layout.preferredWidth:124; Layout.preferredHeight:34
@@ -251,27 +286,32 @@ Item {
                     readonly property var info:selection.groups[index]||({matches:[]})
                     readonly property bool expanded:selection.expanded.includes(info.id)
                     readonly property var chosen:info.matches.find(m=>selection.keys.includes(info.id+"/"+m.mod_id))
-                    readonly property var installed:info.matches.find(m=>m.installed)
+                    readonly property var installed:info.matches.find(m=>m.installed)||info.matches.find(m=>selection.subscribed(m))
                     readonly property var best:info.matches.find(m=>m.recommended)
                     width:groupList.width-12; spacing:3
                     AbstractButton {
                         id:header
                         objectName:"resultGroup_"+group.info.id
-                        width:parent.width; height:78; hoverEnabled:true
-                        onClicked:selection.expandGroup(group.info.id)
+                        width:parent.width; height:group.info.matches.length?78:58; hoverEnabled:true; padding:8
+                        enabled:group.info.matches.length>0; onClicked:selection.expandGroup(group.info.id)
                         background:Rectangle { radius:8; color:header.hovered?ui.active:ui.ghost
                             border.width:header.visualFocus?2:1
-                            border.color:group.info.own?"#b68b35":header.visualFocus?ui.accent:ui.borderColor }
+                            border.color:group.chosen?ui.accent:group.installed?ui.green:group.info.own?"#b68b35":header.visualFocus?ui.accent:ui.borderColor }
                         contentItem:Column {
                             Label { width:parent.width; font.weight:Font.DemiBold
-                                text:(group.expanded?"⌄   ":"›   ")+(group.info.name||"")+"     "+group.info.matches.length+
+                                text:(group.info.matches.length?(group.expanded?"⌄   ":"›   "):"")+(group.info.name||"")+"     "+group.info.matches.length+
                                      (group.info.own?"     "+ui.t("Моя публикация"):"") }
                             Label { width:parent.width; font.pixelSize:13
-                                text:[group.installed?ui.t("Установлен")+"  "+group.installed.mod_name:"",
-                                      group.chosen?"✓  "+group.chosen.mod_name:""].filter(Boolean).join("     ")||ui.t("Нет выбора") }
+                                visible:group.info.matches.length>0
+                                objectName:"resultStatus_"+group.info.id
+                                font.weight:Font.DemiBold
+                                color:group.chosen?ui.blue:group.installed?ui.green:ui.muted
+                                text:[group.chosen?ui.t("Выбрано")+"  "+group.chosen.mod_name:"",
+                                      group.installed?selection.installation(group.installed)+"  "+group.installed.mod_name:""].filter(Boolean).join("     ")||ui.t("Нет выбора") }
                             Label { width:parent.width; color:group.best?ui.green:ui.muted; font.pixelSize:12
-                                text:group.best?group.best.mod_name+"    "+selection.detail(group.best):
-                                    group.info.warning||ui.t(group.info.matches.length?"Проверить совместимость":"Совпадений нет") }
+                                text:group.info.warning || (group.best?group.best.mod_name+"    "+selection.detail(group.best):
+                                    group.installed?selection.describe(group.installed,true):group.chosen?selection.describe(group.chosen,true):
+                                    (group.info.matches.length?ui.t("Проверить совместимость"):hub.status(group.info))) }
                         }
                     }
                     Repeater {
@@ -284,14 +324,16 @@ Item {
                             x:14; width:group.width-14; height:68; radius:7
                             color:selected?ui.active:pick.hovered?ui.ghost:ui.panel
                             border.width:pick.visualFocus?2:1
-                            border.color:modelData.own?"#b68b35":pick.visualFocus?ui.accent:ui.borderColor
+                            border.color:selected?ui.accent:selection.subscribed(modelData)?ui.green:modelData.own?"#b68b35":pick.visualFocus?ui.accent:ui.borderColor
                             AbstractButton {
                                 id:pick; objectName:"pick_"+candidate.key
                                 x:10; y:6; width:parent.width-(groupLink.visible?284:20); height:56; hoverEnabled:true
                                 enabled:selection.available(candidate.modelData)
                                 onClicked:selection.toggle(candidate.key)
                                 contentItem:Column {
-                                    Label { width:parent.width; text:(pick.enabled?(candidate.selected?"☑   ":"☐   "):selection.subscribed(candidate.modelData)?"✓   ":"")+candidate.modelData.mod_name }
+                                    Label { width:parent.width; font.weight:candidate.selected?Font.Bold:Font.Normal
+                                        color:candidate.selected?ui.blue:selection.subscribed(candidate.modelData)?ui.green:ui.ink
+                                        text:(pick.enabled?(candidate.selected?ui.t("Выбрано")+"    ":"☐   "):selection.subscribed(candidate.modelData)?"✓   ":"")+candidate.modelData.mod_name }
                                     Label { width:parent.width; color:candidate.modelData.conflict?ui.red:ui.muted; font.pixelSize:12
                                         text:(candidate.modelData.installed?ui.t("Строк в патче")+" "+ui.num(candidate.modelData.patch)+"    "+
                                             ui.patchCoverage(candidate.modelData.usable,candidate.modelData.eligible)+"    ":"")+selection.detail(candidate.modelData) }
@@ -299,7 +341,7 @@ Item {
                             }
                             WorkshopLink { id:groupLink; ui:hub.ui; itemId:candidate.modelData.mod_id
                                 objectName:"groupWorkshop_"+itemId; width:120; height:34; x:parent.width-270; y:17 }
-                            WorkshopButton { ui:hub.ui; installed:!!candidate.modelData.installed; itemId:candidate.modelData.mod_id; width:134; height:34; x:parent.width-142; y:17
+                            WorkshopButton { ui:hub.ui; installed:selection.subscribed(candidate.modelData); itemId:candidate.modelData.mod_id; width:134; height:34; x:parent.width-142; y:17
                                 visible:groupLink.visible && !candidate.modelData.conflict }
                         }
                     }
@@ -338,7 +380,7 @@ Item {
             Label { text: ui.t(s.target==="russian"?"Русификаторы":"Переводы"); font.pixelSize: 23; font.bold: true }
             Badge { label:s.gameName||s.game.toUpperCase() }
             Badge { visible:!!s.setName; label:s.setName||"" }
-            Badge { visible:!mine; label:ui.t("В списке")+" "+ui.num(hub.installedOnly?hub.installed.length:rows.length) }
+            Badge { visible:!mine; label:ui.t("В списке")+" "+ui.num(hub.installedOnly?hub.installed.length:rows.length)+(hub.installedOnly?"":" / "+ui.num(hub.allRows.length)) }
             Badge { objectName:"ownerCount"; visible:mine; label:ui.t("Подтверждено")+"  "+ui.num(hub.owned) }
             Badge { objectName:"unconfirmedCount"; visible:mine; label:ui.t("Не проверено")+"  "+ui.num(s.myPublications.length-hub.owned) }
             Item { Layout.fillWidth:true }
@@ -353,11 +395,40 @@ Item {
             Btn { objectName:"myPatches"; visible:s.game==="ck3"; chosen:mine; Layout.preferredWidth:192
                 text:ui.t("Мои русификаторы"); symbol:"export"
                 onClicked:{ if(!hub.mine) { hub.mine=true; bridge.authorSection("","overview",0); bridge.myPatches(false) } } }
-            Item { Layout.fillWidth:true }
-            Btn { objectName:"syncMyPatches"; text: ui.t(mine?"Синхронизация Steam":"Обновить"); symbol: "refresh"; Layout.preferredWidth:194
-                enabled: !s.hubSearching && !s.hubLoading && !s.mineLoading; onClicked: mine?bridge.syncMyPatches():ui.cmd("patchHub") }
-            Btn { objectName:"findAllPatches"; visible:!mine && (!hub.installedOnly || s.hubSearching); primary:true; Layout.preferredWidth: 252
-                text: s.hubSearching?ui.t("Остановить"):ui.t("Искать для модов")+"  "+publicIds.length
+            Item { Layout.fillWidth:true
+                Layout.preferredHeight:36; Layout.leftMargin:10; Layout.rightMargin:10
+                Column {
+                    visible:!hub.mine && (s.hubSearching || s.hubLoading || hub.searchable.length>0)
+                    anchors.verticalCenter:parent.verticalCenter; width:parent.width; spacing:4
+                    Label {
+                        objectName:"patchProgress"; width:parent.width
+                        color:s.hubSearching?ui.ink:ui.muted
+                        text:s.hubLoading?ui.t("Загрузка…"):s.hubSearching?
+                            s.hubNotice:
+                            (width<195?"":ui.t("Проверено модов")+"  ")+hub.checkedCount+" / "+hub.searchable.length
+                    }
+                    Rectangle {
+                        visible:s.hubSearching; width:parent.width; height:4; radius:2; color:ui.ghost
+                        Rectangle { height:4; radius:2; color:ui.blue
+                            width:parent.width*(s.hubDone||0)/Math.max(1,s.hubTotal||0) }
+                    }
+                }
+            }
+            Btn { objectName:"syncMyPatches"; visible:mine || !s.hubSearching; text: ui.t(mine?"Синхронизация Steam":"Обновить"); symbol: "refresh"; Layout.preferredWidth:mine || hub.width>=1080?194:132
+                enabled: !s.hubSearching && !s.hubLoading && !s.mineLoading
+                onClicked: mine?bridge.syncMyPatches():updates.toggleMenu()
+                SurfaceMenu { id:updates; skin:hub.ui; y:parent.height; width:270
+                    SurfaceAction { skin:hub.ui; text:ui.t("Обновить список")
+                        onTriggered:ui.cmd("patchHub") }
+                    SurfaceAction { objectName:"refreshPatchDates"; skin:hub.ui; text:ui.t("Обновить даты")
+                        enabled:hub.rows.some(r=>r.matches.length && r.search_url)
+                        onTriggered:{ hub.notice=""; bridge.refreshPatchDates(hub.rows.map(r=>r.id)) } }
+                    SurfaceAction { objectName:"repeatPatchSearch"; skin:hub.ui; text:ui.t("Искать заново")+"   "+hub.searchable.length
+                        enabled:hub.searchable.length>0; onTriggered:picker.show(false,true) }
+                }
+            }
+            Btn { objectName:"findAllPatches"; visible:!mine && (!hub.installedOnly || s.hubSearching); primary:true; Layout.preferredWidth: s.hubSearching?202:hub.width>=1080?252:198
+                text: s.hubSearching?ui.t("Остановить")+"  "+s.hubDone+" / "+s.hubTotal:ui.t("Искать для модов")+"  "+publicIds.length
                 enabled: s.hubSearching || (!s.hubLoading && publicIds.length>0)
                 onClicked: if(s.hubSearching) bridge.findPatches([]); else picker.show(false) }
         }
@@ -423,6 +494,7 @@ Item {
                         ScrollBar.vertical: ScrollBar {}
                         delegate: Rectangle {
                             id:entry
+                            readonly property var localMatch:(modelData.matches||[]).find(m=>m.installed)||(modelData.matches||[]).find(m=>selection.subscribed(m))
                             readonly property var modelData: hub.rows[index]||({})
                             required property int index
                             width:list.width; height:62; radius:7
@@ -439,10 +511,11 @@ Item {
                                     Rectangle { height:4; width:parent.width*((entry.modelData.translated||0)/Math.max(1,entry.modelData.eligible||1)); color:ui.green }
                                     Rectangle { height:4; width:parent.width*((entry.modelData.stale||0)/Math.max(1,entry.modelData.eligible||1)); color:ui.amber }
                                 } }
-                            Label { x:64; y:37; width:parent.width-76; color:entry.modelData.warning?ui.red:ui.muted; font.pixelSize:12
-                                text:ui.coverage(entry.modelData.translated,entry.modelData.eligible)+"     "+
+                            Label { x:64; y:37; width:parent.width-76; color:entry.localMatch?ui.green:entry.modelData.warning?ui.red:ui.muted; font.pixelSize:12
+                                text:entry.modelData.excluded||ui.coverage(entry.modelData.translated,entry.modelData.eligible)+"     "+
                                     (s.hubSearching && s.hubCurrent===entry.modelData.id?ui.t("Идёт поиск…"):
-                                    entry.modelData.own?ui.t("Моя публикация"):entry.modelData.warning||entry.modelData.linked_name||(entry.modelData.checked?"Steam  "+entry.modelData.matches.length:ui.t("Нет связи"))) }
+                                    entry.localMatch?"✓  "+selection.installation(entry.localMatch)+"    "+entry.localMatch.mod_name:
+                                    entry.modelData.own?ui.t("Моя публикация"):entry.modelData.warning||entry.modelData.linked_name||(entry.modelData.checked?"Steam  "+entry.modelData.matches.length:hub.status(entry.modelData))) }
                             MouseArea { id:hit; anchors.fill:parent; hoverEnabled:true; onClicked:{ hub.pinned=entry.modelData.id; list.currentIndex=entry.index; hub.notice="" } }
                             WorkshopLink { id:originalLink; ui:hub.ui; itemId:entry.modelData.id||""
                                 objectName:"hubOriginal_"+itemId; x:parent.width-181; y:2; height:26; width:32; flat:true }
@@ -461,7 +534,8 @@ Item {
                             visible:!!source.toString(); source:hub.selected.cover||"" }
                         ColumnLayout {
                             Label { Layout.fillWidth:true; font.pixelSize:18; font.bold:true; text:hub.selected.name||"" }
-                            Label { Layout.fillWidth:true; color:ui.muted; text:ui.formatDate(hub.selected.modified)+"    "+ui.t("Переведено")+"  "+ui.num(hub.selected.translated)+" / "+ui.num(hub.selected.eligible) }
+                            Label { Layout.fillWidth:true; color:ui.muted; text:ui.formatDate(hub.selected.modified)+"    "+ui.t("Переведено")+"  "+ui.num(hub.selected.translated)+" / "+ui.num(hub.selected.eligible)+
+                                (hub.selected.searchedOn?"    "+ui.t("Последний поиск")+"  "+ui.formatDate(hub.selected.searchedOn):"") }
                         }
                     }
                     Label { Layout.fillWidth:true; color:ui.muted; text:ui.t("Заглушки")+"  "+ui.num(hub.selected.placeholder)+"         "+
@@ -469,9 +543,18 @@ Item {
                     Label { Layout.fillWidth:true; visible:!!hub.selected.linked; color:ui.green
                         text:[hub.selected.linked_name,ui.formatDate(hub.selected.linked_date),ui.t("Используется строк")+" "+ui.num(hub.selected.external)].join("       ") }
                     RowLayout {
-                        Btn { objectName:"hubLookup"; text:ui.t("Сверить связь"); symbol:"link"
-                            enabled:!s.hubSearching && !s.busy; onClicked:hub.openDetails("") }
-                        Btn { symbol:"refresh"; text:ui.t("Поиск в Steam"); enabled:!s.hubSearching && !!hub.selected.search_url; onClicked:bridge.findPatches([hub.selected.id]) }
+                        Layout.fillWidth:true
+                        Btn { id:originalCard; objectName:"hubOriginalCard"
+                            readonly property string itemId:hub.selected.id||""
+                            enabled:/^[1-9][0-9]{0,19}$/.test(itemId)
+                            text:"Workshop"; symbol:"link"; Layout.preferredWidth:110
+                            Accessible.name:ui.t("Открыть в Steam Workshop")+"   "+(hub.selected.name||"")
+                            onClicked:bridge.openWorkshopItem(itemId)
+                            HoverHint { skin:hub.ui; hovered:originalCard.hovered; label:originalCard.Accessible.name } }
+                        Btn { objectName:"hubLookup"; Layout.preferredWidth:parent.width<440?134:154; text:ui.t("Сверить связь"); symbol:"link"
+                            enabled:!s.hubSearching && !s.busy && !hub.selected.excluded; onClicked:hub.openDetails("") }
+                        Btn { symbol:"refresh"; Layout.preferredWidth:parent.width<440?134:154; text:ui.t("Поиск в Steam"); enabled:!s.hubSearching && !!hub.selected.search_url; onClicked:bridge.findPatches([hub.selected.id]) }
+                        Item { Layout.fillWidth:true }
                     }
                     ListView {
                         id:matches
@@ -480,8 +563,8 @@ Item {
                         ScrollBar.vertical:ScrollBar {}
                         delegate: Rectangle {
                             id:match; required property var modelData
-                            height:modelData.installed?126:102; width:ListView.view.width; radius:8; color:ui.ghost; border.color:modelData.own?"#b68b35":"transparent"
-                            Label { x:10; y:8; width:parent.width-22; text:match.modelData.mod_name; color:match.modelData.own?ui.amber:ui.ink; font.weight:Font.DemiBold }
+                            height:modelData.installed?126:102; width:ListView.view.width; radius:8; color:ui.ghost; border.color:selection.subscribed(modelData)?ui.green:modelData.own?"#b68b35":"transparent"
+                            Label { x:10; y:8; width:parent.width-22; text:(selection.subscribed(match.modelData)?"✓  ":"")+match.modelData.mod_name; color:selection.subscribed(match.modelData)?ui.green:match.modelData.own?ui.amber:ui.ink; font.weight:Font.DemiBold }
                             Label { x:10; y:32; width:parent.width-20; color:match.modelData.conflict?ui.red:ui.muted
                                 text:selection.detail(match.modelData) }
                             Label {
@@ -500,13 +583,13 @@ Item {
                                 WorkshopLink { id:candidateLink; ui:hub.ui; itemId:match.modelData.mod_id
                                     objectName:"hubCandidate_"+itemId; Layout.preferredHeight:34
                                     Layout.preferredWidth:parent.width>532?228:112 }
-                                WorkshopButton { ui:hub.ui; installed:!!match.modelData.installed; itemId:match.modelData.mod_id; Layout.preferredWidth:parent.width<420?124:134
+                                WorkshopButton { ui:hub.ui; installed:selection.subscribed(match.modelData); itemId:match.modelData.mod_id; Layout.preferredWidth:parent.width<420?124:134
                                     Layout.preferredHeight:34; visible:candidateLink.visible && !match.modelData.conflict }
                                 Item { Layout.fillWidth:true }
                             }
                         }
                         Label { visible:!parent.count; anchors.centerIn:parent; color:ui.muted; width:parent.width; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.WordWrap
-                            text:hub.selected.warning||ui.t(s.hubSearching && s.hubCurrent===hub.selected.id?"Идёт поиск…":hub.selected.checked?"В Steam совпадений не найдено":"Поиск отправит в Steam название мода.") }
+                            text:hub.selected.search_url && !hub.selected.checked && !hub.selected.warning && s.hubCurrent!==hub.selected.id?ui.t("Поиск отправит в Steam название мода."):hub.status(hub.selected) }
                     }
                 }
             }
@@ -517,6 +600,6 @@ Item {
             sourceComponent: MyPatches { ui: hub.ui }
         }
         Label { visible: !hub.mine; Layout.fillWidth:true; color:ui.muted; font.pixelSize:13
-            text:s.hubSearching?s.hubNotice:hub.notice||s.hubNotice||ui.t("Общий поиск отправит названия модов Workshop из выборки. Результаты сохраняются на сутки. Дата обновления не гарантирует совместимость.") }
+            text:s.hubSearching?s.hubNotice:hub.notice||s.hubNotice||ui.t("Результаты сохраняются после закрытия. В меню «Обновить» можно сверить даты или запустить новый поиск.") }
     }
 }

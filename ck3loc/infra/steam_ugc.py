@@ -37,23 +37,35 @@ def available() -> bool:
     return False
 
 
+def _environment(tmp: str) -> dict:
+    env = {k: v for k, v in os.environ.items() if k.upper() in {
+        'SYSTEMROOT', 'WINDIR', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA',
+        'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432', 'PROGRAMDATA'}}
+    env.update(TEMP=tmp, TMP=tmp)
+    return env
+
+
+def worker_command(*, search: bool = False) -> list[str]:
+    if getattr(sys, 'frozen', False) is True:
+        return [sys.executable, '--steam-search' if search else '--steam-ugc']
+    args = [sys.executable, '-I', str(Path(native.__file__).resolve())]
+    return args + ['--search'] if search else args
+
+
 def _worker(owner: str, app: str, item: str, proof=None, **change) -> dict:
     native.validate(owner, app, item, proof, **change)
     directory = _binaries()
     if not directory:
         raise OSError('Steamworks requires CK3 and 64-bit Windows')
     request = dict(directory=str(directory), owner=owner, app=app, item=item, proof=proof, **change)
-    env = {k: v for k, v in os.environ.items() if k.upper() in {
-        'SYSTEMROOT', 'WINDIR', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA',
-        'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432', 'PROGRAMDATA'}}
     with TemporaryDirectory(prefix='lexloom-ugc-') as tmp:
         # A terminated worker must not leave staged image bytes in the user's temp root.
-        env.update(TEMP=tmp, TMP=tmp)
+        env = _environment(tmp)
         # Valve's development AppID file belongs only to this short-lived worker.
         Path(tmp, 'steam_appid.txt').write_text(app, encoding='ascii')
         try:
             result = subprocess.run(
-                [sys.executable, '-I', str(Path(native.__file__).resolve())], cwd=tmp, env=env,
+                worker_command(), cwd=tmp, env=env,
                 input=json.dumps(request).encode(), timeout=90,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW)

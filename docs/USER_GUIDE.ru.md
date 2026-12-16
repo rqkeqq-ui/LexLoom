@@ -43,9 +43,9 @@ LexLoom — менеджер локализации модов для игр Par
 
 | Система | Архив | Что открыть |
 | --- | --- | --- |
-| Windows x64 | `LexLoom-1.0.0-windows-x86_64.zip` | `LexLoom.exe` |
-| Linux x64 | `LexLoom-1.0.0-linux-x86_64.tar.gz` | `LexLoom` |
-| macOS Apple Silicon | `LexLoom-1.0.0-darwin-arm64.zip` | `LexLoom.app` |
+| Windows x64 | `LexLoom-1.0.1-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
+| Linux x64 | `LexLoom-1.0.1-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
+| macOS Apple Silicon | `LexLoom-1.0.1-darwin-arm64.zip` | `CK3LocalizationManager.app` |
 
 На macOS приложение можно перенести в Applications. Linux нужен графический рабочий стол и системные графические библиотеки. Требования смотрите в описании релиза. Сборки пока без коммерческой подписи издателя; macOS не нотарифицирована. Для Intel Mac в этом выпуске нет отдельной сборки.
 

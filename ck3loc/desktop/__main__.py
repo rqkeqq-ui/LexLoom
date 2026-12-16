@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 
 
-def _run_mcp() -> int:
+def _run_worker() -> int:
     if sys.platform == "win32":
         # The windowed bootloader leaves Python streams unset even with redirected pipes.
         import ctypes
@@ -31,13 +31,20 @@ def _run_mcp() -> int:
                     stream = open(fd, mode, encoding="utf-8", buffering=1)
                 setattr(sys, name, stream)
 
+    if sys.argv[1] in ("--steam-search", "--steam-ugc"):
+        from ck3loc.infra import steam_ugc_native
+        if sys.argv[1] == "--steam-search":
+            steam_ugc_native._search_main()
+        else:
+            steam_ugc_native._main()
+        return 0
     from ck3loc.cli.main import main
 
     return main()
 
 
-if getattr(sys, "frozen", False) and sys.argv[1:2] == ["mcp"]:
-    raise SystemExit(_run_mcp())
+if getattr(sys, "frozen", False) and sys.argv[1:2] in (["mcp"], ["--steam-search"], ["--steam-ugc"]):
+    raise SystemExit(_run_worker())
 
 try:
     from ck3loc.desktop.app import main
