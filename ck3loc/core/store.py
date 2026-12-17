@@ -180,6 +180,7 @@ def ensure_project(
     source_lang: str = "english",
     target_lang: str = "russian",
     write_mode: str = "in_mod",
+    *, commit: bool = True,
 ) -> int:
     row = conn.execute(
         """SELECT id FROM translation_projects
@@ -194,7 +195,8 @@ def ensure_project(
            VALUES (?, ?, ?, ?, ?)""",
         (mod_id, source_lang, target_lang, write_mode, _now()),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     return cur.lastrowid
 
 

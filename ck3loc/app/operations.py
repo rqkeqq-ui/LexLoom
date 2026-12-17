@@ -10,7 +10,7 @@ import sys
 import time
 import uuid
 
-from ck3loc.core import db, instructions, settings
+from ck3loc.core import adaptive, db, instructions, settings
 from ck3loc.core.profiles import profile
 from ck3loc.core.provenance import REMOVAL_PROVIDERS
 from ck3loc.core.status import placeholder
@@ -23,7 +23,7 @@ from .projects import Line, ProjectView, installed_view, project_view
 from .queries import page
 from .records import records, SECTIONS
 from .chat_exchange import CATALOG as EXCHANGE_CATALOG
-from . import chat_editor, chat_settings, term_exchange
+from . import chat_editor, chat_settings, term_exchange, translation_sessions
 
 TEXT = {'type':'string','minLength':1,'maxLength':512}
 GROUP = {'type':'string','enum':['all','remaining','translated','missing','stale','placeholder','external','errors','technical','unchanged']}
@@ -237,7 +237,8 @@ CATALOG = {
     'find_keys': ('Search keys and texts within discovered mods',dict(PAGING,**FILTER,ids=IDS),['query']),
     'selection_create': ('Remember exact keys and revision',dict(FILTER,id=TEXT,keys=IDS),['id']),
     'selection_rows': ('Read a saved selection if still current',dict(PAGING,selection_id=TEXT),['selection_id']),
-    'translation_preview': ('Local planning only. No requests or charges. Use openai for the configured '
+    'translation_preview': ('Local planning only. For bulk external agents prefer translation_session_create '
+                            'and translation_batch_next to avoid recomputing each page. Use openai for the configured '
                             'OpenAI-compatible endpoint, chatgpt for a subscription, external_llm for '
                             'agent_submit, glossary for offline matches. Exact glossary matches are staged first by default. '
                             'Set use_glossary=false to opt out. Inspect counts before starting. For LLMs, replace_service=true adds '
@@ -245,7 +246,10 @@ CATALOG = {
                             'Costs marked unknown may incur charges.' + PLAYSET_HELP,
         dict(FILTER,**PLAYSET,selection_id=TEXT,ids=IDS,provider=dict(TEXT,enum=[*PROVIDERS,'external_llm','glossary']),
              include_placeholders={'type':'boolean'},replace_service={'type':'boolean'},
-             batch={'type':'integer','minimum':1,'maximum':1000},
+             batch={'type':'integer','minimum':1,'maximum':adaptive.MAX_ROWS},
+             adaptive={'type':'boolean'},
+             context_window={'type':'integer','minimum':1024,'maximum':10000000},
+             reserve_percent={'type':'integer','minimum':0,'maximum':60},
              model=TEXT,workers={'type':'integer','minimum':1,'maximum':8},web_pack={'type':'boolean'},
              response_tokens={'type':'integer','minimum':0,'maximum':128000},
              use_glossary={'type':'boolean'},use_memory={'type':'boolean'},use_external={'type':'boolean'},use_vanilla={'type':'boolean'},
@@ -267,6 +271,9 @@ CATALOG = {
     'memory_variants': ('List matching memory variants and exclusions for this mod and key.',
                         dict(PAGING,id=TEXT,key=TEXT),['id','key']),
 }
+
+
+CATALOG.update(translation_sessions.catalog(CATALOG['translation_preview'][1]))
 
 
 def connection(game: str) -> dict:
@@ -344,7 +351,8 @@ def _check(rule: dict, value) -> None:
             if rule.get('uniqueItems'):
                 valid = len(value)==len(set(value))
     else:
-        valid = isinstance(value,str) and 1 <= len(value) <= rule.get('maxLength',512) and value.strip()
+        valid = (isinstance(value,str) and len(value)<=rule.get('maxLength',512)
+                 and (rule.get('minLength',1)==0 or value.strip()))
     if not valid or 'enum' in rule and value not in rule['enum']:
         raise ValueError('Invalid argument')
 
@@ -380,6 +388,7 @@ def _object(library, kind, value=None, token=None):
 
 def _row(line):
     return dict(key=line.key,text=line.text,target=line.target,category=line.category,origin=line.origin,
+                method=line.method,model=line.model,
                 provider=line.provider,review=line.review,file=line.file,line=line.line)
 
 
@@ -521,6 +530,8 @@ def execute(library: Library, name: str, args: dict, *, client: str = 'CLI', del
         raise ValueError('Invalid arguments')
     for key,value in args.items():
         _check(props[key],value)
+    if name.startswith(('translation_session_', 'translation_batch_')):
+        return translation_sessions.execute(library, name, args)
     if name.startswith('assignment_'):
         if not delegation:
             raise PermissionError('Missing host delegation')
@@ -784,13 +795,18 @@ def _plan(library, args, page_rows=None, offset=0, limit=0, *, outbound_only=Fal
         installed = scope[1:] if scope else installed_views(library)
         terms = TermIndex(library,installed[1])
     limit_batch = PROVIDERS[provider].batch_size if provider in PROVIDERS else 1000
+    auto = args.get('adaptive',False)
+    if auto and provider not in adaptive.MODELS:
+        raise ValueError('Adaptive batches require a direct LLM')
+    if auto or provider == 'external_llm':
+        limit_batch = adaptive.MAX_ROWS
     packed = args.get('web_pack',False)
     if packed:
         from ck3loc.providers import web_pack
         if not provider.endswith('_free'):
             raise ValueError('Группировка доступна для встроенных веб-переводчиков')
         limit_batch = web_pack.MAX_ROWS
-    batch = min(args.get('batch',limit_batch),limit_batch)
+    batch = min(args.get('batch',1000 if provider=='external_llm' else limit_batch),limit_batch)
     part = args.get('part_size',500)
     cfg = settings.load()
     worker_limit = getattr(PROVIDERS.get(provider),'max_workers',8) or 8
@@ -803,7 +819,7 @@ def _plan(library, args, page_rows=None, offset=0, limit=0, *, outbound_only=Fal
     workers = min(workers,worker_limit)
     if provider=='external_llm':
         workers = 1
-    if args.get('response_tokens') and provider not in ('openai','claude'):
+    if args.get('response_tokens') and provider not in ('openai','claude','external_llm','chatgpt'):
         raise ValueError('Провайдер не поддерживает настройку лимита ответа')
     vanilla = _game_translations(library) if provider!='glossary' and args.get('use_vanilla') else {}
     result = dict(game=library.profile.id,source=library.source,target=library.target,
@@ -816,6 +832,9 @@ def _plan(library, args, page_rows=None, offset=0, limit=0, *, outbound_only=Fal
                   outbound=0,characters=0,bytes=0,
                   connection_hash=_digest([cfg.get(provider+suffix) for suffix in
                                            ('_base_url','_folder_id','_account_id')]))
+    if auto:
+        result.update(adaptive=True, context_window=args.get('context_window',32768),
+                      reserve_percent=args.get('reserve_percent',20))
     if args.get('replace_service'):
         result['replace_count'] = 0
     if provider == 'openai':
@@ -835,6 +854,19 @@ def _plan(library, args, page_rows=None, offset=0, limit=0, *, outbound_only=Fal
                 WHERE mod_id=? AND source_lang=? AND target_lang=?""",
                 (mid,library.source,library.target)).fetchone()
             pid = project[0] if project else 0
+            drafts = {}
+            if pid and args.get('reuse_drafts'):
+                for saved in con.execute("""
+                    SELECT r.key,r.source_text,r.target_text,r.baseline,r.provenance,j.id
+                    FROM translation_jobs j JOIN job_results r ON r.job_id=j.id
+                    WHERE j.project_id=? AND j.state IN ('draft','completed','partially_applied','failed','paused','stopped')
+                      AND r.applied=0 AND r.target_text<>'' AND COALESCE(r.error,'')=''
+                      AND json_valid(r.provenance) AND json_extract(r.provenance,'$.origin_kind')='llm'
+                    ORDER BY j.rowid DESC""",(pid,)):
+                    key = saved['key'],saved['source_text'],saved['baseline']
+                    prev = drafts.setdefault(key,saved)
+                    if prev and prev['target_text'] != saved['target_text']:
+                        drafts[key] = None
             outbound, reused = [], []
             after_glossary = 0
             for line in lines:
@@ -851,7 +883,8 @@ def _plan(library, args, page_rows=None, offset=0, limit=0, *, outbound_only=Fal
                     if not outbound_only and page_rows is not None and offset <= pos < offset+limit:
                         page_rows.append(dict(_row(line),id=mid,name=mod.name,route='glossary',
                                               proposed=match['target'],donor=match['donor'],donor_name=match['donor_name'],
-                                              reuse_provider=match['provider'],reuse_origin=match['origin']))
+                                              reuse_provider=match['provider'],reuse_origin=match['origin'],
+                                              reuse_model=match.get('model','')))
                     continue
                 after_glossary += 1
                 if provider=='glossary':
@@ -861,6 +894,13 @@ def _plan(library, args, page_rows=None, offset=0, limit=0, *, outbound_only=Fal
                 hit = _memory(con,library,pid,line) if result['use_memory'] and not replacing else None
                 if args.get('replace_service') and hit and hit['origin_kind']=='service':
                     hit = None
+                draft = None
+                if (drafts and not hit and not replacing and line.matches('remaining')
+                        and line.origin!='manual' and line.review not in ('manual','approved','reviewed')):
+                    draft = drafts.get((line.key,line.text,line.baseline))
+                    if draft:
+                        provenance = json.loads(draft['provenance'])
+                        hit = dict(target_text=draft['target_text'],provider=provenance['provider'],origin_kind='llm')
                 game_text = None if replacing else vanilla.get(line.text)
                 from_game = not hit and bool(game_text)
                 if from_game:
@@ -870,7 +910,9 @@ def _plan(library, args, page_rows=None, offset=0, limit=0, *, outbound_only=Fal
                         and not validate_translation(line.text,hit['target_text'])):
                     reused.append(dict(key=line.key,provider=hit['provider'],origin=hit['origin_kind'],
                                        target=hit['target_text']))
-                    route = 'vanilla' if from_game else 'memory'
+                    route = 'draft' if draft else 'vanilla' if from_game else 'memory'
+                    if draft:
+                        reused[-1].update(model=provenance.get('model',''),job=draft['id'])
                     reused[-1]['method'] = route
                 else:
                     outbound.append(line.key)
@@ -880,7 +922,10 @@ def _plan(library, args, page_rows=None, offset=0, limit=0, *, outbound_only=Fal
                 if (page_rows is not None and offset <= pos < offset+limit
                         and (not outbound_only or route=='export')):
                     row = dict(_row(line),id=mid,name=mod.name,route=route)
-                    if route in ('memory','vanilla'):
+                    if route in ('memory','vanilla','draft'):
+                        if draft:
+                            row.update(reuse_model=provenance.get('model',''),draft_job=draft['id'],
+                                       draft_method=provenance.get('method','draft'))
                         row.update(proposed=hit['target_text'],donor=hit['provider'],
                                    reuse_provider=hit['provider'],reuse_origin=hit['origin_kind'])
                     page_rows.append(row)
@@ -891,6 +936,10 @@ def _plan(library, args, page_rows=None, offset=0, limit=0, *, outbound_only=Fal
                 requests = sum(1 for _ in web_pack.batches(sorted(outbound),batch,texts.__getitem__,provider=provider))
             parts = (n+part-1)//part
             guidance = instructions.read(con,pid) if con and pid else cfg.get('llm_instructions') or ''
+            if auto:
+                texts = {line.key:line.text for line in lines}
+                requests = sum(1 for _ in adaptive.batches(sorted(outbound),batch,texts.__getitem__,
+                                                           result,adaptive.estimate(guidance)))
             donors = {}
             for hit in reused:
                 if hit['method']=='glossary':

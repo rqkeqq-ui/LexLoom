@@ -70,6 +70,7 @@ Item {
         }
     }
 
+    AgentPreferences { id: prefs; ui: page.ui }
     ColumnLayout {
         anchors.fill: parent; anchors.margins: 20; spacing: 12
         RowLayout {
@@ -98,7 +99,7 @@ Item {
                     required property int index
                     required property string modelData
                     flat: true; chosen: page.section===index; text: ui.t(modelData)
-                    width: 146; height: 34; onClicked: page.section=index
+                    width: Math.min(146,(page.width-390)/3); height: 34; onClicked: page.section=index
                 }
             }
             ConnectionPageButton {
@@ -106,8 +107,97 @@ Item {
                 chosen: page.section===3; flat: true; text: "Steam Workshop"; symbol: "export"
                 onClicked: { page.section=3; bridge.workshopQueue("") }
             }
+            ConnectionPageButton {
+                objectName: "translationQueue"; width: 146; height: 34
+                chosen: page.section===4; flat: true; text: ui.t("Очередь переводов")
+                onClicked: page.section=4
+            }
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: ui.borderColor }
+        Timer {
+            interval: 3000; repeat: true; triggeredOnStart: true
+            running: page.visible && page.section===4
+            onTriggered: bridge.agentSessions("","")
+        }
+        RowLayout {
+            visible: page.section===4; Layout.fillWidth: true
+            LabelText { text: ui.t("Очередь переводов"); Layout.fillWidth: true; font.bold: true; font.pixelSize: 17 }
+            ConnectionPageButton {
+                objectName: "openAgentPreferences"; text: ui.t("Настройки")+" MCP"
+                Layout.preferredWidth: 188; Layout.preferredHeight: 36
+                onClicked: prefs.open()
+            }
+        }
+        Panel {
+            visible: page.section===4; Layout.fillWidth: true; Layout.fillHeight: true
+            LabelText {
+                anchors.centerIn: parent; visible: !(s.agentSessions||[]).length
+                text: s.sessionLoading?ui.t("Подготовка…"):ui.t("Создайте очередь через MCP") + "    translation_session_create"
+                color: ui.muted
+            }
+            ListView {
+                anchors.fill: parent; anchors.margins: 16; clip: true; spacing: 10
+                model: s.agentSessions||[]
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Rectangle {
+                    required property var modelData
+                    id: job
+                    property var row: modelData
+                    width: ListView.view.width-12; height: 176; radius: 8; color: ui.ghost
+                    property var states: ({preview:"Предпросмотр",running:"Выполняется",paused:"Приостановлено",complete:"Готово",reviewed:"Входящие MCP",applied:"Применено",written:"Запись завершена."})
+                    Column {
+                        anchors.left: parent.left; anchors.right: action.left; anchors.margins: 14
+                        anchors.verticalCenter: parent.verticalCenter; spacing: 7
+                        LabelText {
+                            width: parent.width; maximumLineCount: 1; elide: Text.ElideRight; font.bold: true
+                            text: (job.row.model||"MCP")+"      "+ui.t(job.states[job.row.state])+
+                                  ((job.row.state==="applied"||job.row.state==="written")?"  "+ui.num(job.row.applied)+" / "+ui.num(job.row.local+job.row.outbound):
+                                   job.row.finish==="write"?"  →  "+ui.t("Записать в игру"):job.row.finish==="apply"?"  →  "+ui.t("Применить"):"")+"      "+job.row.session_id.slice(0,8)
+                        }
+                        LabelText {
+                            width: parent.width; maximumLineCount: 1; elide: Text.ElideRight
+                            text: ui.t("Обработано")+"  "+ui.num(job.row.done)+" / "+ui.num(job.row.outbound)+
+                                  "     "+ui.t("Готовые совпадения")+"  "+ui.num(job.row.local+job.row.done-job.row.finished)+
+                                  "     "+ui.t("Запросы")+"  "+ui.num(job.row.batches)
+                        }
+                        Rectangle {
+                            width: parent.width; height: 5; radius: 3; color: ui.borderColor
+                            Rectangle { height: parent.height; radius: 3; color: ui.green
+                                width: parent.width*(job.row.outbound?job.row.done/job.row.outbound:1) }
+                        }
+                        LabelText {
+                            color: ui.muted
+                            width: parent.width; maximumLineCount: 1; elide: Text.ElideRight
+                            text: ui.t("Лимит")+"  "+job.row.workers+" × "+ui.num(job.row.size)+
+                                  "     "+ui.t("Ожидают повтора")+"  "+ui.num(job.row.pending_retries)+
+                                  (job.row.chars_per_worker_second?"     "+ui.num(Math.round(job.row.chars_per_worker_second))+" "+ui.t("символов")+"/s":"")+
+                                  (job.row.eta_seconds && job.row.state==="running"?"     ETA  ≈ "+Math.ceil(job.row.eta_seconds/60)+" min":"")
+                        }
+                        LabelText {
+                            color: ui.muted; width: parent.width; maximumLineCount: 1; elide: Text.ElideRight
+                            text: ui.t("Одновременных запросов")+"  "+job.row.active+" / "+job.row.effective_limit+
+                                  (job.row.active?"     "+ui.t("Самый долгий запрос")+"  "+Math.floor(job.row.oldest_seconds/60)+":"+String(job.row.oldest_seconds%60).padStart(2,"0"):"")+
+                                  (job.row.cooldown>Date.now()/1000?"     "+ui.t("Пауза")+" "+Math.ceil(job.row.cooldown-Date.now()/1000)+" s":"")
+                        }
+                        LabelText {
+                            color: ui.muted; width: parent.width; maximumLineCount: 1; elide: Text.ElideRight
+                            text: ui.t("Неудачные попытки по строкам за всё время")+"  "+ui.num(job.row.errors)+
+                                  (job.row.input_tokens+job.row.output_tokens?"     tokens  "+ui.num(job.row.input_tokens+job.row.output_tokens):"")
+                        }
+                    }
+                    ConnectionPageButton {
+                        id: action
+                        objectName: "translationQueueAction"
+                        anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter
+                        width: 150; height: 38; visible: job.row.state!=="preview" && job.row.state!=="applied" && job.row.state!=="written"
+                        enabled: !s.sessionLoading
+                        text: ui.t(job.row.state==="running"?"Приостановить":job.row.state==="paused"?"Продолжить":job.row.finish==="write"?"Записать в игру":job.row.finish==="apply"?"Применить":"Входящие MCP")
+                        onClicked: job.row.state==="reviewed"?ui.cmd("inbox"):bridge.agentSessions(job.row.session_id,
+                            job.row.state==="running"?"pause":job.row.state==="paused"?"resume":(job.row.finish==="apply"||job.row.finish==="write")?"apply":"review")
+                    }
+                }
+            }
+        }
         RowLayout {
             visible: page.section===0
             Layout.fillWidth: true; Layout.fillHeight: true; spacing: 16

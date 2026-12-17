@@ -141,6 +141,11 @@ def _free_translation(library, plan, expected, token, *, assignment=None):
         pending = [row['source'] for row in task.entries if not row['after']]
         batch = min(task.batch, PROVIDERS[task.provider].batch_size)
         requests = (len(pending) + batch - 1) // batch
+        if task.options.get('adaptive'):
+            from ck3loc.core import adaptive, instructions
+            with project_context(library,mods[task.mid]) as ctx:
+                overhead = adaptive.estimate(instructions.read(ctx.conn,ctx.project_id))
+            requests = sum(1 for _ in adaptive.batches(pending,task.batch,str,task.options,overhead))
         if task.options.get('web_pack'):
             from ck3loc.providers import web_pack
             requests = sum(1 for _ in web_pack.batches(pending, task.batch, lambda text: text, provider=task.provider))

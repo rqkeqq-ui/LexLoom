@@ -18,7 +18,7 @@ from .scanner import semantic_hash
 from .status import MACHINE
 from .store import tm_lookup_variant
 from .jobs import CancellationToken, create_job, stage_result, unit_value
-from ck3loc.providers.base import ProviderIncomplete, ProviderPaused
+from ck3loc.providers.base import ProviderIncomplete, ProviderPaused, ProviderThrottled
 from .tokens import nothing_to_translate, protect, restore, validate_translation
 from .vanilla import load_vanilla_index
 
@@ -208,7 +208,7 @@ def translate_rows(
     stats.job_id = job_id
     import json
     original = json.loads(job['options'] or '{}')
-    for field in ('service_ref', 'base_url'):
+    for field in ('service_ref', 'base_url', 'adaptive', 'context_window', 'reserve_percent'):
         if field in original:
             options[field] = original[field]
     if original.get('queue_mode'):
@@ -303,13 +303,19 @@ def translate_rows(
     notify()
 
     batch_size = min(rows_per_request or getattr(provider, 'batch_size', 40), getattr(provider, 'batch_size', 40))
-    if options.get('web_pack'):
+    if options.get('adaptive'):
+        from . import adaptive
+        batches = list(adaptive.batches(pending, rows_per_request or batch_size, lambda r:r['source'],
+                                        options, adaptive.estimate(guidance)))
+    elif options.get('web_pack'):
         from ck3loc.providers import web_pack
         batches = list(web_pack.batches(pending,batch_size,lambda row:row['source'],provider=provider.info.name))
     else:
         batches = [pending[i:i + batch_size] for i in range(0, len(pending), batch_size)]
 
-    def send(batch, protected, terms):
+    cooldown = getattr(provider,'cooldown',None) if options.get('adaptive') else None
+
+    def send(batch, protected, terms, attempt=0):
         """Один запрос к переводчику; в него уходят только строки, которые есть что переводить.
 
         Пустые строки и строки из одних кодов возвращаются как есть: модели
@@ -319,15 +325,25 @@ def translate_rows(
         if not positions:
             return [p.text for p in protected]
         nonlocal requests
+        if cooldown is not None:
+            cooldown.wait(attempt)
         with counter_lock:
             if before_request is not None:
                 before_request()
             requests += 1
-        results = provider.translate_batch(
-            [protected[i].text for i in positions], source_lang, target_lang,
-            glossary=terms, context_types=[key_type(batch[i]["key"]) for i in positions],
-            **({'guidance': guidance} if guidance else {}),
-        )
+        try:
+            results = provider.translate_batch(
+                [protected[i].text for i in positions], source_lang, target_lang,
+                glossary=terms, context_types=[key_type(batch[i]["key"]) for i in positions],
+                **({'guidance': guidance} if guidance else {}),
+            )
+        except ProviderThrottled as exc:
+            if cooldown is None or not exc.retry_after:
+                raise
+            cooldown.defer(exc.retry_after,attempt)
+            if attempt>=2:
+                raise
+            return send(batch,protected,terms,attempt+1)
         if len(results) != len(positions) or any(not isinstance(t, str) for t in results):
             raise ProviderIncomplete('Incomplete batch: translation count does not match request')
         merged = [p.text for p in protected]
@@ -347,7 +363,24 @@ def translate_rows(
         if cancellation.cancelled:
             return []
         try:
-            return [(batch, protected, send(batch, protected, terms), None)]
+            results = send(batch, protected, terms)
+            if options.get('adaptive') and len(batch)>1 and not cancellation.cancelled:
+                invalid = []
+                for i,(row,prot,value) in enumerate(zip(batch,protected,results)):
+                    restored, problems = restore(value,prot.mapping)
+                    if problems or validate_translation(row['source'],restored):
+                        invalid.append(i)
+                if invalid and len(invalid)<len(batch):
+                    good = sorted(set(range(len(batch)))-set(invalid))
+                    valid = [([batch[i] for i in good], [protected[i] for i in good],
+                              [results[i] for i in good], None)]
+                    try:
+                        repaired = send([batch[i] for i in invalid], [protected[i] for i in invalid], terms)
+                    except Exception as error:
+                        return valid + [([batch[i] for i in invalid], [protected[i] for i in invalid], None,error)]
+                    for i,value in zip(invalid,repaired):
+                        results[i] = value
+            return [(batch, protected, results, None)]
         except ProviderIncomplete as exc:
             if len(batch) <= 1:
                 return [(batch, protected, None, exc)]
@@ -380,28 +413,68 @@ def translate_rows(
                 wave_results[r['key']] = target
             stats.from_api += 1
 
-    # Запросы идут волнами по `workers` одновременно; ответы сохраняются здесь,
-    # в потоке задания. Остановка и пауза между запросами — между волнами.
+    def prepare(batch):
+        budget = 6000
+        if options.get('adaptive') and glossary:
+            context, _ = adaptive.capacity(options, adaptive.estimate(guidance))
+            budget = min(budget,max(0,context-sum(sum(adaptive.costs(r['source'])) for r in batch)))
+        return (batch, [protect(r['source']) for r in batch],
+                relevant_glossary(glossary, [r['source'] for r in batch], max_chars=budget))
+
     recent = []
-    for wave_start in range(0, len(batches), workers):
-        if cancellation.cancelled:
-            break
-        if wave_start and request_pause and wait_pause(request_pause, cancellation):
-            break
-        wave = [(batch, [protect(r["source"]) for r in batch],
-                 relevant_glossary(glossary, [r["source"] for r in batch]))
-                for batch in batches[wave_start:wave_start + workers]]
-        if live_rows:
-            wave_results = {}
-            active = [dict(key=r['key'], source=r['source'], status='Переводится', selectable=False)
-                      for batch, _, _ in wave for r in batch[:12]][:12]
-            live_rows(active + recent[:12])
-        if len(wave) == 1:
-            outcomes = [request(wave[0])]
-        else:
-            with ThreadPoolExecutor(max_workers=len(wave)) as pool:
-                outcomes = list(pool.map(request, wave))
-        paused = False
+    paused = False
+
+    def display(wave):
+        nonlocal recent
+        if not live_rows:
+            return []
+        active = [dict(key=r['key'], source=r['source'], status='Переводится', selectable=False)
+                  for batch, _, _ in wave for r in batch[:12]][:12]
+        live_rows(active + recent[:12])
+        return active
+
+    def outcomes_by_completion():
+        from concurrent.futures import FIRST_COMPLETED, wait
+
+        if options.get('adaptive') and not request_pause and workers > 1:
+            # Keep the application DB on this thread. Drain in-flight drafts on pause/stop.
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                pending_requests = {}
+                cursor = 0
+                width = min(2, workers)
+                while pending_requests or cursor < len(batches):
+                    while (not paused and not cancellation.cancelled and cursor < len(batches)
+                           and len(pending_requests) < width):
+                        item = prepare(batches[cursor])
+                        pending_requests[pool.submit(request,item)] = item
+                        cursor += 1
+                    if not pending_requests:
+                        break
+                    display(pending_requests.values())
+                    ready, _ = wait(pending_requests, return_when=FIRST_COMPLETED)
+                    wave = [pending_requests.pop(f) for f in ready]
+                    results = [f.result() for f in ready]
+                    if any(len(part)!=1 or part[0][3] is not None for part in results):
+                        width = max(1, width//2)
+                    else:
+                        width = min(workers, width+1)
+                    yield wave, results, display(wave)
+            return
+        for start in range(0,len(batches),workers):
+            if paused or cancellation.cancelled:
+                break
+            if start and request_pause and wait_pause(request_pause,cancellation):
+                break
+            wave = [prepare(batch) for batch in batches[start:start+workers]]
+            active = display(wave)
+            if len(wave)==1:
+                yield wave, [request(wave[0])], active
+            else:
+                with ThreadPoolExecutor(max_workers=len(wave)) as pool:
+                    yield wave, list(pool.map(request,wave)), active
+
+    for wave, outcomes, active in outcomes_by_completion():
+        wave_results = {}
         for (batch, _protected, _terms), chunks in zip(wave, outcomes):
             for sub_batch, sub_protected, results, error in chunks:
                 if error is None:
@@ -427,8 +500,6 @@ def translate_rows(
                 target = wave_results.get(item['key'], '')
                 recent.append(dict(item, after=target or '', status='Готово' if target else 'Не переведено'))
             live_rows(recent)
-        if paused:
-            break
     if cancellation.cancelled:
         stats.state = 'stopped'
     elif stats.state == 'draft' and stats.failed:

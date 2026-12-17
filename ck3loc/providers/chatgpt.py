@@ -241,7 +241,7 @@ def login(registration: str = '', *, cancellation=None, timeout: float = 300) ->
             self.send_response(200)
             self.send_header('Content-Type', 'text/plain; charset=utf-8')
             self.end_headers()
-            self.wfile.write(b'Return to LexLoom.')
+            self.wfile.write(b'Return to CK3 Localization Manager.')
 
     server = HTTPServer(('127.0.0.1', 0), Callback)
     server.timeout = 0.25
@@ -260,7 +260,7 @@ def login(registration: str = '', *, cancellation=None, timeout: float = 300) ->
                 if account.get('email'):
                     query['login_hint'] = account['email']
             elif not registration:
-                query['agent_name_hint'] = 'LexLoom'
+                query['agent_name_hint'] = 'CK3 Localization Manager'
             if not webbrowser.open(config['authorization_endpoint'] + '?' + urlencode(query)):
                 raise ProviderPaused('Cannot open the system browser')
             deadline = time.monotonic() + timeout
@@ -410,6 +410,9 @@ class ChatGPTProvider(TranslationProvider):
                         response.read()
                         reason = server_error(response)
                         log_line('responses', reason)
+                        if response.status_code==429:
+                            from .base import ProviderThrottled
+                            raise ProviderThrottled(getattr(response,'headers',{}).get('Retry-After',''))
                         raise ProviderPaused(f'ChatGPT paused ({reason}); check account, region or usage')
                     data_lines = []
                     for line in response.iter_lines():

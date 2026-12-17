@@ -1,6 +1,7 @@
 """Durable drafts and conflict-aware apply/undo, shared by GUI and CLI."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 import threading
 import uuid
@@ -126,11 +127,12 @@ class ActionResult:
     conflicts: list[tuple[str, str]] = field(default_factory=list)
 
 
-def apply_job(ctx, job_id: str, keys: set[str] | None = None, *, action_id: str = '') -> ActionResult:
+def apply_job(ctx, job_id: str, keys: set[str] | None = None, *, action_id: str = '',
+              commit: bool = True) -> ActionResult:
     preview = preview_job(ctx, job_id)
     selected = {r.key for r in preview if r.change == 'add'} if keys is None else set(keys)
     result = ActionResult(action_id or uuid.uuid4().hex)
-    with ctx.conn:
+    with ctx.conn if commit else nullcontext():
         ctx.conn.execute('INSERT INTO translation_actions VALUES (?,?,?,?,0)',
                          (result.action_id, ctx.project_id, 'apply', _now()))
         for row in preview:

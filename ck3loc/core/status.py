@@ -28,7 +28,7 @@ def _token_prose(value: str) -> str:
 _short_prose = lru_cache(maxsize=2048)(_token_prose)
 
 
-_SENTINEL = re.compile(r'(?:x{3,}|[·•]\s*[IVXLCDM]+)')
+_SENTINEL = re.compile(r'(?:x{3,}|X{5,}|[·•]\s*[IVXLCDM]+)')
 _NAMES = re.compile(r'(?:^|[_/])(?:names|dynasty|dynn|dynnpat|character_template_name)(?:_|$)')
 _INTERFACE = re.compile(r'(?:^|[_/])(?:gui|ui|window|events?|modifiers?|actions?|decisions?|game_rules|rules?|setting|confirm|button|label|tooltip|desc|title|tt)(?:_|$)|\.\d+\.(?:t|desc|[a-z])$')
 _SHORT_COMMANDS = frozenset('yes no on off disabled enabled disable enable accept decline cancel confirm close continue back next save load reset'.split())

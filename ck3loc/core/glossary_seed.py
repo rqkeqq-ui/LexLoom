@@ -27,12 +27,33 @@ def seed_glossary(conn) -> int:
     return import_community_glossary(conn, result.database).added
 
 
+# The four additional characters matched by [a-z] under Python re.I.
+# Keep all other code points intact so that word boundaries do not move.
+_ASCII_FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZİıſK",
+                            "abcdefghijklmnopqrstuvwxyziisk")
+
+
+def _contains_word(text: str, term: str) -> bool:
+    start = text.find(term)
+    while start>=0:
+        end = start+len(term)
+        if ((not start or not (text[start-1].isalnum() or text[start-1]=='_'))
+                and (end==len(text) or not (text[end].isalnum() or text[end]=='_'))):
+            return True
+        start = text.find(term,start+1)
+    return False
+
+
 def relevant_glossary(terms: list[tuple[str, str]], texts: list[str], limit: int = 80, max_chars: int = 6000) -> list[tuple[str, str]]:
     text = "\n".join(texts)
+    folded = text.translate(_ASCII_FOLD) if terms else ""
     result = []
     size = 0
     for source, target in sorted(terms, key=lambda item: (-len(item[0]), item[0])):
-        if not re.search(r"(?<!\w)" + re.escape(source) + r"(?!\w)", text, re.IGNORECASE):
+        if source and source.isascii():
+            if not _contains_word(folded,source.lower()):
+                continue
+        elif not re.search(r"(?<!\w)" + re.escape(source) + r"(?!\w)", text, re.IGNORECASE):
             continue
         length = len(source) + len(target) + 6
         if size + length > max_chars:

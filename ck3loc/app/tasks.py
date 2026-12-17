@@ -382,7 +382,7 @@ class ProjectTask:
                 raise ValueError('Подключение изменилось. Проверьте план перевода.')
         if self.options.get('account') and self.options['account'] != getattr(provider, 'registration', ''):
             raise ValueError('Аккаунт изменился')
-        if self.provider.endswith('_free') and hasattr(provider,'cooldown'):
+        if self.options.get('adaptive') or self.provider.endswith('_free') and hasattr(provider,'cooldown'):
             from ck3loc.providers.cooldown import Cooldown
 
             def waiting(until, attempt):
@@ -390,7 +390,11 @@ class ProjectTask:
                 if self.on_wait:
                     self.on_wait()
 
-            provider.cooldown = Cooldown(self.library.cache, self.provider, self.token, notify=waiting)
+            service = self.provider
+            if self.options.get('adaptive'):
+                from .service_plan import service_ref
+                service += '-' + service_ref(provider)
+            provider.cooldown = Cooldown(self.library.cache, service, self.token, notify=waiting)
         previous = self.metrics
         prior = self.options.get('mcp_progress', {}).get('requests') if self.kind == 'draft' else 0
         started = monotonic()
@@ -435,6 +439,9 @@ class ProjectTask:
         self.options = dict(workers=self.plan.get('workers',1),response_tokens=self.plan.get('response_tokens',0),
                             request_pause=self.plan.get('request_pause',0),
                             rows_per_request=self.batch,web_pack=self.plan.get('web_pack',False))
+        if self.plan.get('adaptive'):
+            for field in ('adaptive','context_window','reserve_percent'):
+                self.options[field] = self.plan[field]
         if self.provider == 'openai':
             self.options['base_url'] = self.plan['base_url']
         if self.plan.get('service_ref'):
@@ -461,7 +468,7 @@ class ProjectTask:
                 with ctx.conn:
                     for hit in p['reused']:
                         jobs.stage_result(ctx.conn, jid, hit['key'], hit['target'], hit['provider'],
-                                          kind=hit['origin'], method=hit.get('method','memory'))
+                                          kind=hit['origin'], method=hit.get('method','memory'),model=hit.get('model',''))
                 if p['keys'] and not local_only:
                     self.planned_requests = p['requests']
                     self._translate(ctx, rows, jid)
@@ -477,6 +484,8 @@ class ProjectTask:
         """One explicit single-project action. Applying never invokes the writer."""
         if self.kind!='reviewQuick' or self.provider=='external_llm' or self.library.profile.id!='ck3':
             raise ValueError('Откройте план перевода одного мода')
+        if apply and self.plan.get('adaptive'):
+            raise ValueError('Проверьте черновик перед применением')
         if apply and self.plan.get('glossary'):
             raise ValueError('Проверьте подстановки из глоссария перед применением')
         self.preview()

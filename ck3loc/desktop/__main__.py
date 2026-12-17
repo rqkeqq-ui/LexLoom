@@ -31,6 +31,11 @@ def _run_worker() -> int:
                     stream = open(fd, mode, encoding="utf-8", buffering=1)
                 setattr(sys, name, stream)
 
+    if sys.argv[1] == "--translation-worker":
+        from ck3loc.cli.translation_worker import main as worker_main
+        del sys.argv[1]
+        worker_main()
+        return 0
     if sys.argv[1] in ("--steam-search", "--steam-ugc"):
         from ck3loc.infra import steam_ugc_native
         if sys.argv[1] == "--steam-search":
@@ -43,7 +48,7 @@ def _run_worker() -> int:
     return main()
 
 
-if getattr(sys, "frozen", False) and sys.argv[1:2] in (["mcp"], ["--steam-search"], ["--steam-ugc"]):
+if getattr(sys, "frozen", False) and sys.argv[1:2] in (["mcp"], ["--translation-worker"], ["--steam-search"], ["--steam-ugc"]):
     raise SystemExit(_run_worker())
 
 try:

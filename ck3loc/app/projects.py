@@ -6,6 +6,7 @@ from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, replace
 from functools import lru_cache
+import re
 import sqlite3
 import uuid
 
@@ -32,6 +33,8 @@ class Line:
     scope: tuple[str, str, str, str]
     revision: str
     errors: tuple[str, ...]
+    method: str = ''
+    model: str = ''
 
     def matches(self, group: str) -> bool:
         if group == 'all':
@@ -60,15 +63,28 @@ class ProjectView:
     linked_revision: str = ''
     inferred: bool = False
     diagnostic_count: int = 0
+    llm_drafts: int = 0
+    mcp_drafts: int = 0
+    mcp_active: int = 0
 
 
-def _line(scope: tuple, revision: str, row: Row, unit: sqlite3.Row | None, catalog: bool) -> Line:
+def _key_references(game: str, rows: tuple[Row, ...]) -> set[str]:
+    """CK3 dynamic localization can return another key to a script as literal data."""
+    if game != 'ck3':
+        return set()
+    candidates = {r.text for r in rows if r.text != r.key and '_' in r.text
+                  and re.fullmatch(r'[\w.-]+', r.text)}
+    return candidates.intersection(r.key for r in rows) if candidates else set()
+
+
+def _line(scope: tuple, revision: str, row: Row, unit: sqlite3.Row | None, catalog: bool,
+          references: set[str]) -> Line:
     data = dict(unit or {})
     own = data.get('target_text')
     target = own or row.target or ''
     origin = data.get('origin_kind', 'unknown') if own else 'native' if target else ''
     errors = tuple(validate_translation(row.text, target)) if target else ()
-    if status.technical(row.text):
+    if (row.text != row.key and row.text in references) or status.technical(row.text):
         category = 'technical'
     elif not target.strip():
         category = 'missing'
@@ -85,7 +101,8 @@ def _line(scope: tuple, revision: str, row: Row, unit: sqlite3.Row | None, catal
         category = 'translated'
     return Line(row.key, row.text, target, row.file, row.line, category, origin,
                 data.get('provider', ''), data.get('status', ''), data.get('source_text', ''),
-                data.get('updated_at', ''), jobs.unit_value(unit), scope, revision, errors)
+                data.get('updated_at', ''), jobs.unit_value(unit), scope, revision, errors,
+                data.get('method',''), data.get('model',''))
 
 
 def usable_external(line: Line, target: str | None) -> bool:
@@ -115,7 +132,8 @@ def _copied_files(rows: tuple[Row, ...]) -> set[str]:
 def _native_lines(scope: tuple, revision: str, rows: tuple[Row, ...]) -> tuple[Line, ...]:
     """Only immutable file data. Project units and linked mods are read on every call."""
     copied = _copied_files(rows)
-    return tuple(_line(scope, revision, row, None, row.file in copied) for row in rows)
+    references = _key_references(scope[0], rows)
+    return tuple(_line(scope, revision, row, None, row.file in copied, references) for row in rows)
 
 
 def project_view(mod_id: str, snapshot: Snapshot,
@@ -124,6 +142,7 @@ def project_view(mod_id: str, snapshot: Snapshot,
     scope = snapshot.game, mod_id, snapshot.source, snapshot.target
     path = db.database_path(snapshot.game)
     units = {}
+    llm_drafts = mcp_drafts = 0
     linked = ''
     choice = None
     if path.is_file():
@@ -133,6 +152,14 @@ def project_view(mod_id: str, snapshot: Snapshot,
                 WHERE mod_id=? AND source_lang=? AND target_lang=?""", scope[1:]).fetchone()
             if project:
                 units = store.get_units(con, project[0])
+                llm_drafts, mcp_drafts = con.execute("""
+                    SELECT COUNT(DISTINCT r.key),
+                           COUNT(DISTINCT CASE WHEN json_extract(r.provenance,'$.method')='mcp' THEN r.key END)
+                    FROM translation_jobs j JOIN job_results r ON r.job_id=j.id
+                    WHERE j.project_id=? AND j.state IN ('draft','completed','partially_applied','failed','paused','stopped')
+                      AND r.applied=0 AND r.target_text<>'' AND json_valid(r.provenance)
+                      AND json_extract(r.provenance,'$.origin_kind')='llm'
+                """, (project[0],)).fetchone()
             choice = con.execute("""SELECT provider_mod_id FROM translation_providers
                 WHERE mod_id=? AND target_lang=?""", (mod_id,snapshot.target)).fetchone()
             if choice and choice[0] != mod_id:
@@ -146,7 +173,7 @@ def project_view(mod_id: str, snapshot: Snapshot,
 
     def effective(row):
         unit = units.get(row.key)
-        line = _line(scope, snapshot.revision, row, unit, row.file in copied)
+        line = _line(scope, snapshot.revision, row, unit, row.file in copied, references)
         target = external.get(row.key)
         if usable_external(line,target) and not (unit and unit['target_text']):
             return replace(line, target=target, origin='external_mod', provider=linked,
@@ -158,6 +185,7 @@ def project_view(mod_id: str, snapshot: Snapshot,
         lines = _native_lines(scope, snapshot.revision, snapshot.rows)
     else:
         copied = _copied_files(snapshot.rows)
+        references = _key_references(scope[0], snapshot.rows)
         lines = tuple(effective(row) for row in snapshot.rows)
     counts = Counter(line.category for line in lines)
     eligible = len(lines) - counts['technical']
@@ -172,7 +200,9 @@ def project_view(mod_id: str, snapshot: Snapshot,
     warnings = sum(r.category=='stale' and not r.errors for r in lines) if counts['stale'] else 0
     diagnostics = len(snapshot.issues) + summary['errors'] + warnings
     return ProjectView(lines, summary, dict(segments), snapshot, sources, updated,
-                       linked, patch.revision if patch else '',bool(linked and not choice),diagnostics)
+                       linked, patch.revision if patch else '',bool(linked and not choice),diagnostics,
+                       llm_drafts,mcp_drafts,sum(r.method=='mcp' and r.origin=='llm'
+                                                and r.category=='translated' for r in lines) if units else 0)
 
 
 def installed_view(library: Library, mod, snapshot: Snapshot, mods: dict) -> ProjectView:

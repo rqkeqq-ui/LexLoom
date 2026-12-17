@@ -213,7 +213,8 @@ Item {
                             onValueModified: view.update(s.planScope,s.planProvider,value)
                         }
                         Txt { Layout.fillWidth: true; text: ui.t("Лимит")+"   "+ui.num(plan.batch)+"    "+ui.t("Запросы")+"   "+ui.num(plan.requests) }
-                        Btn { enabled: (s.planProvider||"").endsWith("_free"); opacity: enabled?1:0; chosen: !!(s.planOptions||{}).web_pack
+                        AdaptiveSettings { ui: view.ui; Layout.preferredWidth: 190; Layout.preferredHeight: 38 }
+                        Btn { visible: (s.planProvider||"").endsWith("_free"); enabled: visible; opacity: enabled?1:0; chosen: !!(s.planOptions||{}).web_pack
                             text: ui.t(chosen?"По одной строке":"Объединять до 8 строк"); onClicked: bridge.toggleWebPack() }
                     }
                     LabelValue { visible: !bulk && !details; label: "Модель"; value: plan.model||"—" }

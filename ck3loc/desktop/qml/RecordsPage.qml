@@ -62,6 +62,8 @@ Item {
         if (k==="mode") return ui.t(({preferred:"Предпочтительный",required:"Обязательный",forbidden:"Не переводить"})[v]||v)
         if (k==="state") return ui.historyLabel(v)
         if (["active","approved","undone","applied"].includes(k)) return ui.t(v?"Да":"Нет")
+        if (k==="provider" && v==="external_llm" && r.method==="mcp") return "LLM / MCP"
+        if (k==="provider" && v==="external_llm" && r.method==="file") return "LLM / "+ui.t("Файл")
         if (["provider","origin","origin_kind"].includes(k)) return ui.providerTitle(v)
         return String(v)
     }

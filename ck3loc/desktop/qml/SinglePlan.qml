@@ -13,7 +13,7 @@ Rectangle {
     readonly property bool external: s.planProvider==="external_llm"
     readonly property string provider: ui.providerTitle(s.planProvider)
     function batchSummary() {
-        const packed = !!options.web_pack
+        const packed = !!options.web_pack || !!options.adaptive
         const count = external ? plan.parts : plan.requests
         const size = external ? plan.part_size : plan.batch
         const russian = ui.localeCode==="ru"
@@ -33,7 +33,7 @@ Rectangle {
     readonly property bool supportsTokens: ["openai","claude"].includes(s.planProvider)
     readonly property bool hasModel: supportsTokens || s.planProvider==="chatgpt"
     readonly property bool freeWeb: (s.planProvider||"").endsWith("_free")
-    readonly property bool direct: !plan.glossary && !advanced && !external && s.game==="ck3"
+    readonly property bool direct: !options.adaptive && !plan.glossary && !advanced && !external && s.game==="ck3"
     readonly property string method: freeWeb?ui.t("Бесплатно")+"    "+provider:
         external||s.planProvider==="chatgpt"?provider:(hasModel?"LLM API":"API")+"    "+provider
     function configure(changes) {
@@ -201,6 +201,7 @@ Rectangle {
             }
             Item {
                 visible: advanced; width: parent.width; height: 550
+                AdaptiveSettings { ui: sheet.ui; anchors.right: parent.right; width: 210; height: 34 }
                 Caption { y: 6; text: ui.t("Параметры перевода"); font.pixelSize: 16; font.weight: Font.DemiBold }
                 Help { objectName: "advancedProviderHelp"; y: 46; width: 158; title: "Способ перевода"; hint: providerHint }
                 AbstractButton {
@@ -321,12 +322,13 @@ Rectangle {
         }
     }
     Popup {
-        id: batchPopover; width: sheet.options.web_pack?436:316; height: sheet.options.web_pack?146:108; padding: 14; modal: true; focus: true
+        id: batchPopover; width: sheet.options.web_pack?436:316; height: sheet.hasModel?158:sheet.options.web_pack?146:108; padding: 14; modal: true; focus: true
         anchors.centerIn: Overlay.overlay
         background: Rectangle { radius: 9; color: ui.panel; border.color: ui.borderColor }
         contentItem: Column {
             spacing: 12
             Help { title: external?"Ключей в части":"Строк на запрос"; hint: batchHint }
+            AdaptiveSettings { ui: sheet.ui; width: parent.width; height: 36 }
             Caption {
                 visible: !!sheet.options.web_pack
                 width: parent.width; color: ui.muted

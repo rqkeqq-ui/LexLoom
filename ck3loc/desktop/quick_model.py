@@ -6,6 +6,7 @@ from dataclasses import replace
 from itertools import islice
 from pathlib import Path
 import sqlite3
+import time
 from threading import Event
 
 from PySide6.QtCore import (QAbstractListModel, QModelIndex, QObject, Property, Qt,
@@ -152,7 +153,8 @@ def line_data(line):
                 previous=line.previous, category=line.category,
                 status=tr('Совпадает с оригиналом' if line.matches('unchanged') else LABELS[line.category]),
                 origin=tr(ORIGINS.get(origin,origin)) if origin else '—',
-                provider=line.provider if origin else '', review=tr(REVIEWS.get(displayed_review(line),'—')),
+                provider=line.provider if origin else '', method=line.method, model=line.model,
+                review=tr(REVIEWS.get(displayed_review(line),'—')),
                 errors=', '.join(line.errors))
 
 
@@ -223,6 +225,10 @@ class Workspace(QObject):
         self.hub_retry.timeout.connect(self._resume_patch)
         self.workshop_timer = QTimer(self, interval=2500)
         self.workshop_timer.timeout.connect(self._check_downloads)
+        self.applied_cursor = 0
+        self.applied_since = time.time()
+        self.checking_applied = False
+        self.workshop_timer.timeout.connect(self._check_applied)
         self.workshop_timer.start()
         self.item_retry = QTimer(self,interval=1000,singleShot=True)
         self.item_retry.timeout.connect(self._search_item)
@@ -292,7 +298,7 @@ class Workspace(QObject):
                           termEditing=False,historyMod='',advanced=False,undoSelected=0,publication={},patch={},offer={},
                           hubReturn=False,patchReturn=False,lookupFromHub=False,searchReturn=False,
                           plan={},planning=False,planError='',quickFailure='',planRows=[],planPage=0,planScope='',providers=[],
-                          playsets=[],playset='',setName='',connection={},system='',mcpReady=False,mcpChecking=False,
+                          playsets=[],playset='',setName='',connection={},system='',agentSessions=[],sessionLoading=False,mcpReady=False,mcpChecking=False,
                           lookupId='',lookupName='',active='',name='',path='',totals=['—']*6,stats={},segments={},current=None,
                           selected=0,visible=0,lines=[],group='all',ready=0,found=0,complete=False,issues=[],message='',
                           provider=cfg['provider'],notes=0,category=0,tab=0,files=[],origins=[],
@@ -506,6 +512,15 @@ class Workspace(QObject):
         self.checking_subscriptions = True
         self._submit('subscriptions','',subscriptions)
 
+    def _check_applied(self):
+        if (self.checking_applied or not self.library or self.stop.is_set()
+                or not self.state['complete'] or self.state['busy']):
+            return
+        from ck3loc.app.session_apply import applied_changes
+        library, cursor, since = self.library, self.applied_cursor, self.applied_since
+        self.checking_applied = True
+        self._submit('appliedChanges','',lambda: applied_changes(library,cursor,since))
+
     def _check_downloads(self):
         if (not self.library or not self.state['complete'] or self.state['busy']
                 or self.state['active'] or self.state['system'] not in ('', 'patchHub')
@@ -555,6 +570,9 @@ class Workspace(QObject):
         self._data['mcpChecking'] = False
         self.stop = Event()
         self.generation += 1
+        self.applied_cursor = 0
+        self.applied_since = time.time()
+        self.checking_applied = False
         if self.state['system'] in ('quick','bulk'):
             self._data.update(system='',plan={},planning=False,planRows=[],planError='')
         if self.state['system'] in ('records','patch','publication','task'):
@@ -653,6 +671,13 @@ class Workspace(QObject):
         if epoch != self.generation or self.stop.is_set():
             if kind == 'steamUpload':
                 self._emit(uploading=False)
+            return
+        if kind == 'appliedChanges':
+            self.checking_applied = False
+            if not isinstance(result,Exception) and not self.state['busy']:
+                self.applied_cursor, changed = result
+                if changed:
+                    self.reconcile(changed)
             return
         if kind == 'subscriptions':
             self.checking_subscriptions = False
@@ -1009,6 +1034,13 @@ class Workspace(QObject):
                 self.cover_queue.appendleft((key,mod,version))
                 self._next_cover()
             kind = 'view'
+        if kind=='agentSessions':
+            self._emit(sessionLoading=False,agentSessions=[] if isinstance(result,Exception) else result['sessions'])
+            if isinstance(result,Exception):
+                self.note(result)
+            elif key=='review' and self.state['system']=='mcp':
+                self.command('inbox')
+            return
         if kind in ('plan','planRows','continuePlan'):
             if key!=str(self.plan_serial) or self.state['system'] not in ('quick','bulk'):
                 return
@@ -1216,6 +1248,10 @@ class Workspace(QObject):
         view = self.views.get(key)
         stats = view.summary if view and view.snapshot.complete else None
         patch = bool(view and view.snapshot.patch)
+        pending = bool(self._coverage_pending and stats and not patch
+                       and (stats['remaining'] or stats['external']))
+        if pending:
+            stats = None
         coverage = self.patch_stats.get(key,{}) if patch else {}
         usable,eligible = coverage.get('usable'),coverage.get('eligible')
         role = tr('Русификатор' if self.library.target=='russian' else 'Перевод') if patch else ''
@@ -1271,7 +1307,7 @@ class Workspace(QObject):
             elif self.query not in (mod.name+' '+key).casefold():
                 return
         status = ('Не требует перевода','Без перевода','Неполный','Полный',role)[group] if stats else (
-            'Ошибка чтения' if problem else 'Считаем…')
+            'Ошибка чтения' if problem else 'Проверка…' if pending else 'Считаем…')
         if patch:
             count = len(view.snapshot.translations)
             stats = dict(all=count,translated=usable if usable is not None else -1,remaining=-1)
@@ -1280,11 +1316,13 @@ class Workspace(QObject):
                     position=member['position'] if member else 0,enabled=member['enabled'] if member else True,
                     status=tr(status),selected=key in self.selected,
                     segments=view.segments if stats and not patch else {},
+                    llmDrafts=view.llm_drafts if view else 0, mcpDrafts=view.mcp_drafts if view else 0,
+                    mcpActive=view.mcp_active if view else 0,
                     originals=coverage.get('originals',[]),patchEligible=eligible,patchUsable=usable,
                     cover=self._thumbnail_url(key),
-                    total=stats['all'] if stats else -1,left=stats['remaining'] if stats else -1,
+                    total=view.summary['all'] if pending else stats['all'] if stats else -1,left=stats['remaining'] if stats else -1,
                     done=stats['translated'] if stats else -1,changed=mod.modified,updated=self.dates.get(key,'') if view else '',
-                    sources=tr('Сторонний перевод') if patch else self.providers.get(key,'') if view else '')
+                    sources=tr('Сторонний перевод') if patch else self.providers.get(key,'') if view and not pending else '')
 
     def _resolve_matches(self) -> None:
         if not self.match_dirty or self.match_pending or self.state['busy']:
@@ -1333,7 +1371,17 @@ class Workspace(QObject):
 
     @Slot()
     def _publish(self):
-        context = (self.playset,self.category,self.install,self.query,self.key_mode,self.filters)
+        ready = len(self.views)
+        complete = self.finished and ready+len(self.errors) == len(self.mods)
+        counts_ready = complete and not self.refreshing
+        if counts_ready:
+            self._resolve_matches()
+            complete = not (self.match_pending or self.match_dirty)
+            counts_ready = complete or not any(v.snapshot.patch or v.inferred for v in self.views.values())
+        # Native counts alone cannot tell whether an installed patch fills the gaps.
+        self._coverage_pending = not counts_ready and (not self.finished or self.match_dirty or self.match_pending)
+        context = (self.playset,self.category,self.install,self.query,self.key_mode,self.filters,
+                   self._coverage_pending)
         if self._row_context != context:
             self._row_cache.clear()
             self._row_context = context
@@ -1351,13 +1399,6 @@ class Workspace(QObject):
                     item = dict(item,selected=key in self.selected)
                     self._row_cache[key] = (item,counts)
                 entries.append(item)
-        ready = len(self.views)
-        complete = self.finished and ready+len(self.errors) == len(self.mods)
-        counts_ready = complete and not self.refreshing
-        if counts_ready:
-            self._resolve_matches()
-            complete = not self.match_pending
-            counts_ready = complete or not any(v.snapshot.patch or v.inferred for v in self.views.values())
         stable = self.order in ('name','id','position')
         # A late count must not shuffle the table beneath the pointer.
         order = self.order if stable or complete else 'name'
@@ -2286,6 +2327,9 @@ class Workspace(QObject):
             return
         options = dict(workers=workers,response_tokens=tokens,use_memory=memory,
                        use_vanilla=vanilla,use_external=linked)
+        for field in ('adaptive','context_window','reserve_percent'):
+            if field in s['planOptions']:
+                options[field] = s['planOptions'][field]
         if 'use_glossary' in s['planOptions']:
             options['use_glossary'] = s['planOptions']['use_glossary']
         if s['planOptions'].get('replace_service'):
@@ -2314,6 +2358,68 @@ class Workspace(QObject):
         self._data['planOptions'] = dict(opts,include_placeholders=not opts.get('include_placeholders',True))
         self.replan(s['planScope'],s['planProvider'],s['planBatch'])
 
+    @Slot(result='QVariantList')
+    def agentPresets(self) -> list:
+        from ck3loc.app.translation_sessions import PRESETS
+        return [dict(mode=name,rows=rows,workers=workers) for name,(rows,workers) in PRESETS.items()]
+
+    @Slot(result='QVariantMap')
+    def agentPreferences(self) -> dict:
+        from ck3loc.app.translation_sessions import preferences
+        return preferences(self.library)
+
+    @Slot('QVariantMap')
+    def saveAgentPreferences(self, values: dict) -> None:
+        from ck3loc.app.translation_sessions import save_preferences
+        save_preferences(self.library,values)
+
+    @Slot(str,str)
+    def agentSessions(self, sid: str, action: str) -> None:
+        if self.state.get('sessionLoading') or self.state['system']!='mcp':
+            return
+        library = self.library
+        def fetch():
+            if action in ('review','apply'):
+                execute(library,'translation_session_review',dict(session_id=sid))
+            elif action in ('pause','resume'):
+                execute(library,'translation_session_control',dict(session_id=sid,action=action))
+            return execute(library,'translation_session_status',{})
+        self._emit(sessionLoading=True)
+        self._submit('agentSessions',action,fetch)
+
+    def _batch_identity(self) -> str:
+        from ck3loc.app.operations import _digest
+        from ck3loc.core import settings
+        s = self.state
+        provider = s['planProvider']
+        model = s['planOptions'].get('model') or (s.get('plan') or {}).get('model','')
+        return _digest([self.library.profile.id, provider, model,
+                        settings.get('openai_base_url') if provider=='openai' else ''])
+
+    @Slot(result='QVariantMap')
+    def batchProfile(self) -> dict:
+        from ck3loc.core import settings
+        return (settings.get('batch_profiles') or {}).get(self._batch_identity(),{})
+
+    @Slot(bool,int,int,int,int,int)
+    def adaptivePlan(self, enabled, context, output, reserve, batch, workers):
+        from ck3loc.core import adaptive, settings
+        s = self.state
+        if s['system'] not in ('quick','bulk') or s['planProvider'] not in adaptive.MODELS:
+            return
+        opts = s['planOptions'].copy()
+        if enabled:
+            profile = dict(context_window=context,response_tokens=output,reserve_percent=reserve,workers=workers)
+            profiles = settings.get('batch_profiles') or {}
+            profiles[self._batch_identity()] = dict(profile,batch=batch)
+            settings.set_value('batch_profiles',profiles)
+            opts.update(profile,adaptive=True)
+        else:
+            for field in ('adaptive','context_window','reserve_percent','response_tokens','workers'):
+                opts.pop(field,None)
+        self._data['planOptions'] = opts
+        self.replan(s['planScope'],s['planProvider'],batch)
+
     @Slot()
     def toggleWebPack(self) -> None:
         from ck3loc.providers.web_pack import AUTO_ROWS
@@ -2335,7 +2441,7 @@ class Workspace(QObject):
         options = self.state.get('planOptions',{}).copy()
         playset = self.playsets.get(self.playset)
         if provider!=self.state.get('planProvider'):
-            for field in ('model','response_tokens','workers','web_pack'):
+            for field in ('model','response_tokens','workers','web_pack','adaptive','context_window','reserve_percent'):
                 options.pop(field,None)
         from ck3loc.core.provenance import LLM_PROVIDERS
         from ck3loc.providers.web_pack import MAX_BYTES, char_limit
@@ -2354,7 +2460,7 @@ class Workspace(QObject):
         self._emit(planning=True,planRows=[],planPage=0,planError='',quickFailure='',planScope=scope,
                    workerLimit=1 if provider=='external_llm' else worker_limit,
                    planProvider=provider,planBatch=batch,
-                   batchLimit=MAX_ROWS if options.get('web_pack') else getattr(PROVIDERS.get(provider),'batch_size',1000))
+                   batchLimit=10000 if options.get('adaptive') or provider=='external_llm' else MAX_ROWS if options.get('web_pack') else getattr(PROVIDERS.get(provider),'batch_size',1000))
         def build():
             if not ids:
                 raise ValueError(tr('Нет модов в выборке'))

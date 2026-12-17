@@ -20,7 +20,13 @@ MARK_CLOSE = "⟧"  # ⟧
 
 _MARK_RE = re.compile(rf"{MARK_OPEN}T(\d+){MARK_CLOSE}")
 _CODE_START = re.compile(r"[$\[@#\\]")
-_ICON_RE = re.compile(r"@[A-Za-z0-9_.\-]+!")
+# CK3 permits a localization reference inside an icon name. Keep the
+# entire expression atomic; changing the suffix also changes the asset.
+_ICON_RE = re.compile(r"@(?:[A-Za-z0-9_.-]|\$[A-Za-z0-9_.-]+\$)+(?::[0-9]+)?!")
+# Some CK3 mods assemble a scope expression from a localized prefix
+# and a method call. Restrict fragments to recognized script syntax.
+_SCOPE_PREFIX = re.compile(r"\[GuiScope\.SetRoot\([A-Za-z0-9_.'()]+\)\Z")
+_SCOPE_CALL = re.compile(r"\$[\w.-]+\$\.Custom\('[\w.-]+'\)\]")
 _FMT_OPEN_RE = re.compile(r"#[A-Za-z][A-Za-z0-9_;:]*")
 
 
@@ -43,6 +49,12 @@ def tokenize(value: str) -> list[Token]:
         i = match.start()
         ch = value[i]
         if ch == "$":
+            fragment = _SCOPE_CALL.match(value, i)
+            if fragment:
+                flush()
+                tokens.append(Token("bracket", fragment.group(0)))
+                start = i = fragment.end()
+                continue
             j = value.find("$", i + 1)
             if j != -1:
                 flush()
@@ -50,6 +62,8 @@ def tokenize(value: str) -> list[Token]:
                 start = i = j + 1
                 continue
         elif ch == "[":
+            if i == 0 and _SCOPE_PREFIX.fullmatch(value):
+                return [Token("bracket", value)]
             depth = 0
             j = i
             while j < n:

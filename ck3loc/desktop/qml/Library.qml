@@ -253,7 +253,9 @@ Item {
                                     x: s.compact||!s.showCovers?10:74; anchors.verticalCenter: parent.verticalCenter; width: parent.width-x-5
                                     Txt { width: parent.width; height: 19; text: (s.compact&&cell.m.patch?cell.m.role+"    ":"")+cell.m.name; font.weight: Font.DemiBold; color: cell.m.enabled?ui.ink:ui.muted }
                                     Txt { width: parent.width; height: 16; visible: !s.compact; font.pixelSize: 11; color: cell.m.patch?ui.blue:cell.m.glossary?ui.blue:ui.muted
-                                        text: (cell.m.steam?"Steam":ui.t("Локальный"))+(cell.m.patch?"    ↗  "+cell.m.role:cell.m.glossary?"    "+ui.t("Глоссарий")+" +"+ui.num(cell.m.glossary):"") }
+                                        text: (cell.m.steam?"Steam":ui.t("Локальный"))+
+                                              ((cell.m.segments||{}).llm?"    LLM "+ui.num(cell.m.segments.llm)+(cell.m.mcpActive?" (MCP "+ui.num(cell.m.mcpActive)+")":""):"")+
+                                              (cell.m.llmDrafts?"    "+ui.t("Черновики")+" LLM "+ui.num(cell.m.llmDrafts)+(cell.m.mcpDrafts?" (MCP "+ui.num(cell.m.mcpDrafts)+")":""):"")+(cell.m.patch?"    ↗  "+cell.m.role:cell.m.glossary?"    "+ui.t("Глоссарий")+" +"+ui.num(cell.m.glossary):"") }
                                 }
                             }
                         }

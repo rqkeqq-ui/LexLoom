@@ -206,7 +206,7 @@ Item {
                                     leftPadding: index===0?36:12; rightPadding: 5; width: parent.width*view.widths[index]; height: parent.height
                                     font.weight: index===0?Font.DemiBold:Font.Normal
                                     color: index===0?ui.ink:index===3 && r.category==="translated"?ui.green:index===3 && r.category==="stale"?ui.amber:ui.muted
-                                    text: [r.key,r.text,r.target||"—",r.status,r.provider?ui.providerTitle(r.provider):r.origin,r.target?r.review:"—"][index]
+                                    text: [r.key,r.text,r.target||"—",r.status,r.method==="mcp"?"LLM / MCP":r.provider==="external_llm" && r.method==="file"?"LLM / "+ui.t("Файл"):r.provider?ui.providerTitle(r.provider):r.origin,r.target?r.review:"—"][index]
                                 }
                             }
                         }
@@ -319,7 +319,7 @@ Item {
                     text: view.current && view.current.previous && view.current.previous!==view.current.text ? ui.t("Прежний текст")+"   "+view.current.previous : "" }
                 Txt { x: editor.small?22:parent.width/2+7; y: parent.height-(editor.small?56:136); width: parent.width/2-30; height: 21
                     color: editor.problem?ui.red:ui.muted
-                    text: editor.problem || (!editor.small && view.current ? view.current.origin+"     "+view.current.review : "") }
+                    text: editor.problem || (!editor.small && view.current ? [view.current.origin,view.current.method==="mcp"?"MCP":"",view.current.model,view.current.review].filter(Boolean).join("     ") : "") }
                 Rectangle { visible: !editor.small; x: 22; width: parent.width-44; height: 1; y: parent.height-93; color: ui.borderColor }
                 Row {
                     x: 22; y: parent.height-(editor.small?42:67); spacing: 10

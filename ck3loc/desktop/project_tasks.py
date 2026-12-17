@@ -356,6 +356,8 @@ class TaskController(QObject):
             b.command('home')
             b.note(self.task.message,'translation')
             b.reconcile({self.task.mid})
+        elif action=='acceptAgent' and not error:
+            b.reconcile({r['id'] for r in self.task.proposals})
         elif action in ('write', 'restore', 'remove', 'apply') or action in ProjectTask.removal_files:
             b.reconcile({self.task.mid}, disk=action in ('write', 'restore') or action in ProjectTask.removal_files)
 

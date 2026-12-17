@@ -11,7 +11,10 @@ from .library import Library, Snapshot
 
 
 _VIEWS = {
-    'drafts': """SELECT p.mod_id,r.key,r.source_text,r.target_text,r.applied,j.provider,j.model,r.error
+    'drafts': """SELECT p.mod_id,r.key,r.source_text,r.target_text,r.applied,
+                          COALESCE(CASE WHEN json_valid(r.provenance) THEN json_extract(r.provenance,'$.provider') END,j.provider) AS provider,
+                          COALESCE(NULLIF(CASE WHEN json_valid(r.provenance) THEN json_extract(r.provenance,'$.model') END,''),j.model) AS model,
+                          CASE WHEN json_valid(r.provenance) THEN json_extract(r.provenance,'$.method') END AS method,r.error
                    FROM job_results r JOIN translation_jobs j ON j.id=r.job_id
                    JOIN translation_projects p ON j.project_id=p.id
                    WHERE p.source_lang=? AND p.target_lang=? AND j.id=? ORDER BY r.key""",
@@ -22,6 +25,8 @@ _VIEWS = {
                     JOIN translation_projects p ON a.project_id=p.id
                     WHERE p.source_lang=? AND p.target_lang=? AND a.id=? ORDER BY r.key""",
     'jobs': """SELECT j.id,p.mod_id,j.provider,j.model,j.state,j.created_at,
+                      CASE WHEN json_valid(j.options) AND json_extract(j.options,'$.receipt') IS NOT NULL
+                           THEN 'mcp' ELSE '' END AS method,
                       (SELECT COUNT(*) FROM job_results r WHERE r.job_id=j.id
                        AND r.target_text IS NOT NULL AND r.applied=0) AS drafts
                  FROM translation_jobs j JOIN translation_projects p ON j.project_id=p.id

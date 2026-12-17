@@ -17,6 +17,22 @@ class ProviderPaused(ProviderError):
     """Stop the whole job on account, quota, permission or connection failure."""
 
 
+class ProviderThrottled(ProviderPaused):
+    """Retry only after a provider-specified delay, and only within the request budget."""
+
+    def __init__(self, value: str):
+        from datetime import datetime, timezone
+        from email.utils import parsedate_to_datetime
+        from math import ceil
+        try:
+            delay = int(value) if str(value).strip().isdigit() else ceil(
+                (parsedate_to_datetime(value)-datetime.now(timezone.utc)).total_seconds())
+        except (ValueError, TypeError, OverflowError, AttributeError):
+            delay = 0
+        self.retry_after = delay if 0 < delay <= 86400 else 0
+        super().__init__('HTTP 429 — лимит запросов. Продолжите позже.')
+
+
 class ProviderIncomplete(ProviderError):
     """Провайдер вернул не столько строк, сколько просили.
 

@@ -9,12 +9,12 @@ import uuid
 from typing import TextIO
 
 from ck3loc import __version__
-from ck3loc.app import chat_changes
+from ck3loc.app import chat_changes, translation_sessions
 from ck3loc.app.library import Library
 from ck3loc.app.operations import CATALOG, execute
 
 _PROTOCOL = "2025-06-18"
-_MODIFY = {"assignment_run", "assignment_resume", "assignment_stop",
+_MODIFY = translation_sessions.MODIFY | {"assignment_run", "assignment_resume", "assignment_stop",
            "library_refresh", "selection_create", "translation_preview", "agent_submit", "exchange_preview",
            "exchange_import", "term_import_preview", "workshop_request", "workshop_cancel", "workshop_search",
            "change_request", "change_stop", "change_review", "profile_select"}
@@ -98,6 +98,7 @@ def serve(library: Library, reader: TextIO, writer: TextIO, *, folder=None, stea
     delegation = None
     client = "MCP · " + uuid.uuid4().hex[:12]
     initialized = ready = forms = False
+    codex_client = False
     protocol = _PROTOCOL
     pending = {}
     workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="lexloom-mcp")
@@ -162,9 +163,10 @@ def serve(library: Library, reader: TextIO, writer: TextIO, *, folder=None, stea
                 capabilities = params.get("capabilities", {})
                 if not isinstance(capabilities, dict):
                     raise ValueError
+                info = params.get("clientInfo")
+                codex_client = isinstance(info,dict) and 'codex' in str(info.get('name','')).lower()
                 if automation:
                     from ck3loc.app.assignment import Delegation
-                    info = params.get("clientInfo")
                     if not isinstance(info, dict):
                         raise ValueError
                     delegation = Delegation(library, automation, info.get("name"))
@@ -178,6 +180,18 @@ def serve(library: Library, reader: TextIO, writer: TextIO, *, folder=None, stea
                     "protocolVersion": protocol,
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "LexLoom", "version": __version__},
+                    "instructions": (
+                        "For bulk translation use translation_session_create and preview before approval. "
+                        "Use the user's explicit model, otherwise choose the cheapest suitable translator "
+                        "(gpt-6-luna on Codex). Never switch billing automatically. Let LexLoom group, "
+                        "validate and store rows. Keep independent batches in flight up to the approved "
+                        "limit, refill free slots immediately, and give workers only translation data. "
+                        "When asked to translate mods, set finish=apply and preview automatic application to the "
+                        "library with undo before resuming. For draft, preview or review requests use finish=review. "
+                        "At the initial estimate, offer finish=write for game files, apply for the library or review "
+                        "for drafts. If the user already picked an option, do not ask again. Set finish on the initial "
+                        "resume to match that choice. Use write only with explicit permission. Report final status and conflicts."),
+
                 }
             elif method == "ping":
                 reply["result"] = {}
@@ -204,7 +218,10 @@ def serve(library: Library, reader: TextIO, writer: TextIO, *, folder=None, stea
                     if name in ("assignment_run", "assignment_resume"):
                         workers.submit(run_assignment, library, name, params.get("arguments", {}), reply)
                         continue
-                    data = execute(library, name, params.get("arguments", {}), client=client,
+                    arguments = params.get("arguments", {})
+                    if codex_client and name=="translation_session_create" and isinstance(arguments,dict):
+                        arguments.setdefault("client","codex")
+                    data = execute(library, name, arguments, client=client,
                                    delegation=delegation)
                     if name == "translation_preview" and data["total"] > 1000:
                         # Keep large local dictionaries out of the model context.

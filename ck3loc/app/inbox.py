@@ -30,12 +30,20 @@ def pending(library, offset=0, limit=50):
     return dict(game=library.profile.id,rows=rows[:limit],more=len(rows)>limit)
 
 
+def rejection_reason(source: str, target: str, *, key: str = '', game: str = '',
+                     english_to_russian: bool = False) -> str:
+    if '\x00' in target or not target.strip():
+        return 'blank'
+    if not prose(target) and source.strip().lower() not in ('a','an','the'):
+        return 'no_prose'
+    if placeholder(source, target, key=key, game=game, english_to_russian=english_to_russian):
+        return 'placeholder'
+    return 'game_codes' if validate_translation(source,target) else ''
+
+
 def check_target(source: str, target: str, *, key: str = '', game: str = '',
                  english_to_russian: bool = False) -> None:
-    if ('\x00' in target or not target.strip()
-            or (not prose(target) and source.strip().lower() not in ('a','an','the'))
-            or placeholder(source, target, key=key, game=game, english_to_russian=english_to_russian)
-            or validate_translation(source, target)):
+    if rejection_reason(source,target,key=key,game=game,english_to_russian=english_to_russian):
         raise ValueError('Проверьте мод, ключ и игровые коды')
 
 
@@ -106,7 +114,7 @@ def inspect(library, token):
     rows = []
     offset = 0
     for source in plan['rows']:
-        if source['route'] in ('glossary','memory','vanilla'):
+        if source['route'] in ('glossary','memory','vanilla','draft'):
             rows.append(source)
             continue
         proposed = data['rows'].get(str(offset))
@@ -134,6 +142,7 @@ def stage(library, receipt: str, proposals: list[dict]) -> list[str]:
         groups.setdefault(row['id'],[]).append(row)
     path, scope = _scope(library)
     drafts = []
+    model = _object(library,'plan',token=data['plan_id'])['args'].get('model','')
     mods = {m.mod_id:m for m in library.iter_mods()}
     with closing(sqlite3.connect(path)) as con, con:
         con.execute('BEGIN IMMEDIATE')
@@ -158,14 +167,15 @@ def stage(library, receipt: str, proposals: list[dict]) -> list[str]:
                     AND provider='external_llm' AND json_extract(options,'$.receipt')=?""",
                     (ctx.project_id,receipt)).fetchone()
                 jid = job[0] if job else jobs.create_job(ctx,[dict(key=r['key'],source=r['text']) for r in group],
-                                                       'external_llm',options=options)
+                                                       'external_llm',model=model,options=options)
                 with ctx.conn:
                     for r in group:
-                        if r['route'] in ('glossary','memory','vanilla'):
+                        if r['route'] in ('glossary','memory','vanilla','draft'):
                             jobs.stage_result(ctx.conn,jid,r['key'],r['proposed'],r['reuse_provider'],
-                                              kind=r['reuse_origin'],method=r['route'])
+                                              kind=r['reuse_origin'],method=r.get('draft_method',r['route']),
+                                              model=r.get('reuse_model',''))
                         else:
-                            jobs.stage_result(ctx.conn,jid,r['key'],r['proposed'],'external_llm',kind='llm',method='mcp')
+                            jobs.stage_result(ctx.conn,jid,r['key'],r['proposed'],'external_llm',kind='llm',method='mcp',model=model)
                 drafts.append(jid)
         con.execute("UPDATE objects SET kind='accepted' WHERE id=? AND scope=?",(receipt,scope))
     return drafts

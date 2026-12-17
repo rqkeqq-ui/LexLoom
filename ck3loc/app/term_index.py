@@ -17,6 +17,7 @@ class TermIndex:
         self.pair = library.profile.id, library.source, library.target
         self.manual = {}
         self.auto = {}
+        self.llm_sources = {}
         self.suppressed = set()
         path = db.database_path(library.profile.id)
         if path.is_file():
@@ -48,6 +49,8 @@ class TermIndex:
                     continue
                 key = (line.key,line.text)
                 value = (line.target,mid,line.origin)
+                if line.origin=='llm' and key not in self.auto:
+                    self.llm_sources[key] = (line.provider,line.model)
                 previous = self.auto.setdefault(key,value)
                 if previous and previous[0]!=line.target:
                     self.auto[key] = None
@@ -70,6 +73,9 @@ class TermIndex:
                 return None
             target, donor, _ = term
             provider, origin = donor,'external_mod'
+            if term[2]=='llm':
+                provider, model = self.llm_sources[(line.key,line.text)]
+                origin = 'llm'
         if ((mid,line.key,line.text,target) in self.suppressed
                 or not target.strip() or target==line.target or placeholder(
                     line.text,target,key=line.key,file=line.file,game=self.pair[0],
@@ -77,7 +83,7 @@ class TermIndex:
                 or validate_translation(line.text,target)):
             return None
         return dict(key=line.key, target=target, provider=provider, origin=origin,
-                    method='glossary', donor=donor)
+                    method='glossary', donor=donor, **({'model':model} if origin=='llm' else {}))
 
     def counts(self, views: dict[str,ProjectView]) -> dict[str,int]:
         populated = bool(self.manual or self.auto)

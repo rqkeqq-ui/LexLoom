@@ -9,7 +9,7 @@ from ck3loc.core import instructions, net
 
 import json
 
-from .base import ProviderError, ProviderIncomplete, ProviderInfo, TranslationProvider
+from .base import ProviderError, ProviderIncomplete, ProviderInfo, ProviderThrottled, TranslationProvider
 from .presets import endpoint, preset, preset_for_url
 
 _LANG_NAMES = {
@@ -135,6 +135,8 @@ class AnthropicProvider(TranslationProvider):
             resp.raise_for_status()
             payload = resp.json()
         except httpx.HTTPStatusError as e:
+            if e.response.status_code == 429:
+                raise ProviderThrottled(e.response.headers.get("Retry-After","")) from None
             raise ProviderError(
                 f"Anthropic: HTTP {e.response.status_code} — "
                 f"{e.response.text[:200]}"
@@ -182,6 +184,8 @@ class OpenAICompatProvider(TranslationProvider):
             resp.raise_for_status()
             payload = resp.json()
         except httpx.HTTPStatusError as e:
+            if e.response.status_code == 429:
+                raise ProviderThrottled(e.response.headers.get("Retry-After","")) from None
             raise ProviderError(f"LLM API ({base_url}): HTTP {e.response.status_code}") from None
         except httpx.HTTPError:
             raise ProviderError(f"LLM API ({base_url}): сетевая ошибка") from None
