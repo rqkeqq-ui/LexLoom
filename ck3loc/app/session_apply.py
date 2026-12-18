@@ -115,7 +115,61 @@ def applied_changes(library, cursor: int, since: float) -> tuple[int, set[str]]:
     return cursor, changed
 
 
-def write_session(library, sid: str, receipt: dict, destinations: dict) -> dict:
+def output_revision(units) -> str:
+    from .operations import _digest
+    return _digest(sorted((key, jobs.unit_value(unit)) for key, unit in units.items()))
+
+
+def pending_outputs(library, projects: list[dict]) -> dict[str, str]:
+    """An empty translation queue can still have active work to write."""
+    from ck3loc.core import writer
+    from ck3loc.core.scanner import semantic_hash
+
+    path = db.database_path(library.profile.id)
+    if not path.is_file():
+        return {}
+    pending = {}
+    mods = None
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as con:
+        con.row_factory = sqlite3.Row
+        for project in projects:
+            if project['keys'] or project['reused']:
+                continue
+            mid = project['id']
+            row = con.execute('''SELECT id,build_mode FROM translation_projects
+                WHERE mod_id=? AND source_lang=? AND target_lang=?''',
+                (mid, library.source, library.target)).fetchone()
+            if not row:
+                continue
+            units = store.get_units(con, row[0])
+            if not any(u['target_text'] for u in units.values()):
+                continue
+            dirty = {k for k, u in units.items() if u['target_text']
+                     and u['target_hash_written'] != semantic_hash(u['target_text'])}
+            changed = any(f.state != 'ok' for f in writer.verify_outputs(con, row[0]))
+            if dirty or changed:
+                if library.profile.id == 'ck3' and not changed:
+                    # Orphaned translations remain in history after an update.
+                    # They cannot be output for the new version of the mod.
+                    if mods is None:
+                        mods = {m.mod_id: m for m in library.iter_mods()}
+                    if mid not in mods:
+                        raise ValueError('Mod no longer installed')
+                    from ck3loc.core.status import technical
+                    current = library.read(mods[mid].path)
+                    # Delta builds omit native matches, so these units may never
+                    # acquire a written hash. A prior override still needs removal.
+                    if current.complete and not any(
+                            r.key in dirty and not technical(r.text)
+                            and (row['build_mode'] == 'full' or units[r.key]['target_hash_written']
+                                 or r.target != writer.game_value(units[r.key]['target_text']))
+                            for r in current.rows):
+                        continue
+                pending[mid] = output_revision(units)
+    return pending
+
+
+def write_session(library, sid: str, receipt: dict, destinations: dict, pending=None) -> dict:
     """Write approved project outputs. A failed retry never rewrites finished projects."""
     from ck3loc.core import writer
     from ck3loc.core.scanner import semantic_hash
@@ -123,7 +177,9 @@ def write_session(library, sid: str, receipt: dict, destinations: dict) -> dict:
 
     mods = {m.mod_id:m for m in library.iter_mods()}
     written = {}
-    for mid, action in receipt['actions'].items():
+    pending = pending or {}
+    for mid in dict.fromkeys([*receipt['actions'], *pending]):
+        action = receipt['actions'].get(mid)
         if mid not in mods:
             raise ValueError('Mod no longer installed')
         with project_context(library,mods[mid],commit=True,existing_only=True,output_only=True) as ctx:
@@ -141,13 +197,19 @@ def write_session(library, sid: str, receipt: dict, destinations: dict) -> dict:
                                                   for k,u in active.items()):
                 raise ValueError('Project changed during write preview')
             expected = dict(con.execute('SELECT key,after_json FROM action_rows WHERE action_id=?',(action,)))
-            if not expected or any(jobs.unit_value(active.get(k))!=v for k,v in expected.items()):
+            if not action and output_revision(active) != pending[mid]:
+                raise ValueError('Active translations changed after preview')
+            if (action and not expected) or any(jobs.unit_value(active.get(k))!=v for k,v in expected.items()):
                 raise ValueError('Translations changed after application')
             plan = write_plan(ctx)
             keys = {k for f in plan.files for k in f.keys}
             native = (ctx.native_values if library.profile.id=='ck3' else
                       {r.key:r.target for r in ctx.scan.snapshot.rows})
-            if any(native.get(k)!=active[k]['target_text'] for k in expected.keys()-keys):
+            required = expected.keys() if action else {k for k,u in active.items() if u['target_text']}
+            if not action and library.profile.id == 'ck3':
+                from ck3loc.core.status import technical
+                required &= {k for k, text in ctx.source_values.items() if not technical(text)}
+            if any(native.get(k)!=active[k]['target_text'] for k in required-keys):
                 raise ValueError('Some applied keys cannot be written')
             if library.profile.id=='ck3':
                 sources = ctx.source_values

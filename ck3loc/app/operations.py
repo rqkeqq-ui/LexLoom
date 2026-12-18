@@ -174,6 +174,9 @@ CATALOG = {
                         'unknown coverage. No subscription. An unavailable or partial search is inconclusive.',
                         dict(PAGING,ids=IDS,limit=dict(PAGING['limit'],maximum=10),playset_id=TEXT,
                              verify_ownership=dict(type='boolean')),['ids']),
+    'ck3_game_coverage': ('Read-only static check of the last CK3 launch. Compare loaded localization '
+                          'files with cultural name references and missing keys in the previous log. '
+                          'Check unavailable and unreadable counts. Not proof of in-game rendering.', {}, []),
     'collection_report': ('Local coverage, errors, sources and installed links. Pass optional ids or plan_id '
                           'to compare current coverage with that preview. Net change includes intervening edits.' + PLAYSET_HELP,
                           dict(PAGING,ids=IDS,plan_id=TEXT,**PLAYSET),[]),
@@ -621,6 +624,9 @@ def execute(library: Library, name: str, args: dict, *, client: str = 'CLI', del
         if name=='workshop_request':
             return workshop_requests.create(library,args,client)
         return workshop_requests.status(library,args['request_id'],cancel=name=='workshop_cancel')
+    if name=='ck3_game_coverage':
+        from .game_audit import last_launch
+        return last_launch(library)
     if name=='collection_report':
         from .collection import report, scoped_views
         if 'plan_id' in args:
@@ -906,7 +912,8 @@ def _plan(library, args, page_rows=None, offset=0, limit=0, *, outbound_only=Fal
                 if from_game:
                     hit = dict(target_text=game_text,provider='vanilla',origin_kind='vanilla')
                 if (hit and hit['target_text'].strip() and hit['target_text']!=line.target
-                        and not placeholder(line.text,hit['target_text'])
+                        and not placeholder(line.text,hit['target_text'], key=line.key, file=line.file,
+                                            game=line.scope[0], english_to_russian=line.scope[2:]==('english','russian'))
                         and not validate_translation(line.text,hit['target_text'])):
                     reused.append(dict(key=line.key,provider=hit['provider'],origin=hit['origin_kind'],
                                        target=hit['target_text']))

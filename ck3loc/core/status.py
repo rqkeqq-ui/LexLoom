@@ -55,11 +55,29 @@ def copied_catalog(pairs: Iterable[tuple[str, str | None]]) -> bool:
     return count >= 10 and len(examples) >= 3
 
 
+_CYRILLIC = re.compile('[А-Яа-яЁё]')
+_ENGLISH = re.compile(r"\b(?:the|is|are|has|have|this|that|your|you|will|can|of|to|from|with|for|and|not|our|their|his|her)\b", re.I)
+
+
+def english_prose(value: str, key: str = '', file: str = '') -> bool:
+    """Detect English sentences in Russian localization, ignoring script tokens."""
+    if len(value) < 10 or _CYRILLIC.search(value) or not _ENGLISH.search(value):
+        return False
+    if (_NAMES.search(file.casefold()) or key.casefold().startswith(('dynn_', 'dynnpat_'))
+            or key.casefold().endswith('_character_template_name')) and not _INTERFACE.search(key.casefold()):
+        return False
+    text = prose(value)
+    return bool(len(text.split()) >= 3 and not text.istitle() and _ENGLISH.search(text)
+                and re.search(r'\b[a-z]{3,}\b', text))
+
+
 def placeholder(source: str, target: str, *, catalog: bool = False,
                 key: str = '', file: str = '', english_to_russian: bool = False,
                 game: str = '') -> bool:
     """Conservative local heuristic. Keep short labels, names and acronyms."""
     plain = prose(source)
+    if english_to_russian and game == 'ck3' and english_prose(target, key, file):
+        return True
     if not plain or plain.casefold() != prose(target).casefold():
         return False
     if catalog:

@@ -96,7 +96,7 @@ def discover_mods(steam_path: Path | None = None, local_path: Path | None = None
             if (path / "ck3loc-database.json").is_file():
                 return
             manifest = path / ".ck3loc/manifest.json"
-            if manifest.is_file():
+            if source != "workshop" and manifest.is_file():
                 data = json.loads(manifest.read_text(encoding="utf-8"))
                 if isinstance(data, dict) and all(k in data for k in ("mod_id", "source_lang", "target_lang", "keys")):
                     return

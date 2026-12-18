@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
 import sqlite3
 import sys
@@ -83,6 +84,29 @@ def _mirror_path(rel_path: str, source_lang: str, target_lang: str) -> Path:
     return Path(*nested) / ('zz_ck3loc_' + _mirror_name(rel_path, source_lang, target_lang))
 
 
+def _avoid_workshop_masking(scan: ModScan, path: Path) -> Path:
+    """Another Workshop item may ship a copy of the same relative output."""
+    folder = scan.mod_dir
+    if not folder.name.isdecimal() or folder.parent.parent.name.casefold() != 'content':
+        return path
+    relative = path.relative_to(folder)
+    candidate = path.with_name(f'zz_ck3loc_{folder.name}_{path.name.removeprefix("zz_ck3loc_")}')
+    if candidate.exists():
+        return candidate
+    for sibling in folder.parent.iterdir():
+        if sibling.name.isdecimal() and sibling != folder and (sibling / relative).is_file():
+            return candidate
+    return path
+
+
+def game_value(value: str) -> str:
+    """Normalize malformed escape sequences only in generated CK3 output."""
+    # A JSON-escaped apostrophe is not a CK3 escape. A stray backslash
+    # after a line break before Cyrillic is not a second line break.
+    value = re.sub(r'(?<!\\)\\u0027', "'", value)
+    return re.sub(r'(?<!\\)(\\n)\\(?=[А-Яа-яЁё])', r'\1', value)
+
+
 def build_write_plan(
     scan: ModScan,
     project: dict,
@@ -128,6 +152,8 @@ def build_write_plan(
             continue
         writable[key] = target_text
 
+    writable = {k: game_value(v) for k, v in writable.items()}
+
     # Manager outputs must be excluded from the native scan by callers.
     if build_mode == "delta":
         writable = {
@@ -160,6 +186,8 @@ def build_write_plan(
         by_file.setdefault(target_path, []).append((key, value))
 
     for target_path, items in sorted(by_file.items()):
+        if write_mode == IN_MOD:
+            target_path = _avoid_workshop_masking(scan, target_path)
         data = build_new_file(target_lang, items)
         plan.files.append(
             PlannedFile(
@@ -270,6 +298,22 @@ def output_snapshot(file_hash: str) -> bytes | None:
     return data if hashlib.sha256(data).hexdigest() == matches[0].name else None
 
 
+def _retains_escape_repairs(previous_hash: str, current: bytes, proposed: bytes) -> bool:
+    """Accept an exact CK3 escape migration only when every repaired line survives."""
+    previous = output_snapshot(previous_hash)
+    if not previous or not previous.startswith(b'\xef\xbb\xbfl_'):
+        return False
+    try:
+        normalized = game_value(previous.decode('utf-8')).encode('utf-8')
+    except UnicodeDecodeError:
+        return False
+    if current != normalized or current == previous:
+        return False
+    lines = set(proposed.splitlines())
+    return all(fixed in lines for old, fixed in zip(previous.splitlines(), current.splitlines(), strict=True)
+               if old != fixed)
+
+
 def prepare_write_plan(conn, project_id: int, plan: WritePlan, *,
                        check_path: Callable[[Path], None] | None = None,
                        check_retired: Callable[[Path, str], None] | None = None) -> WritePlan:
@@ -309,14 +353,18 @@ def prepare_write_plan(conn, project_id: int, plan: WritePlan, *,
         if retired and (not plan.files or set(map(str, retired)) & reserved):
             raise ValueError('Проверьте состав и назначение новой сборки перед переносом')
         plan.delete_paths.extend(retired)
+    replacements = {f.abs_path: f.data for f in plan.files if f.kind == 'replace'}
     for p in [f.abs_path for f in plan.files] + plan.delete_paths:
         if p in retired:
             check_retired(p, retired[p])
         elif check_path:
             check_path(p)
-        actual = hashlib.sha256(p.read_bytes()).hexdigest()[:16] if p.exists() else None
+        current = p.read_bytes() if p.exists() else None
+        actual = hashlib.sha256(current).hexdigest()[:16] if current is not None else None
         if actual is not None and str(p) in ours and actual != ours[str(p)]['file_hash']:
-            raise ValueError(f'File edited outside the application: {p}')
+            if p not in replacements or not _retains_escape_repairs(
+                    ours[str(p)]['file_hash'], current, replacements[p]):
+                raise ValueError(f'File edited outside the application: {p}')
         plan.baselines[str(p)] = actual
     return plan
 

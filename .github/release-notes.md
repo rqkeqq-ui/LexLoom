@@ -1,19 +1,14 @@
 ## English
 
-### New in 1.1.0
+### New in 1.1.1
 
-**Translate a collection and apply it in LexLoom.** Reconnect your MCP client and ask it to translate all mods for the selected game. Check the game, languages, mod list, local matches, model, batch limits and finish mode in the preview. With `finish=apply`, approving the plan also authorizes applying the completed queue to the library. You no longer have to open each draft. To get game files in the same run, explicitly select `finish=write` when approving the initial estimate. The worker writes active project translations to the previewed destinations and skips completed projects on retry.
+**Check what CK3 can load.** Open **Library → Details → Compare files** in the CK3 log banner. LexLoom checks the launch configuration against the localization files and the last error log. The summary shows affected keys with hash collisions and keys without a usable translation. **Empty source** is a subset of missing translations. Filter by issue or search for a key to see the conflicting key or the mod and file where available. An older log is marked. **100% indexed** describes the library, and in-game results still depend on the load order and engine.
 
-- LexLoom rechecks the plan and glossary, protects manual and reviewed work and records an undo action for each affected project. Check **MCP → Translation queue** for the applied count. Use project history to undo. If the plan changed, application stops and the returned text stays in the queue.
-- To inspect the suggestions first, ask for **drafts only**. New MCP queues use automatic application by default. For review before application, set `finish=review`. Existing queues keep their original mode. No earlier inbox items are automatically applied. The update adds local queue and application records without resetting project IDs or history.
-- The glossary, translation memory, matching drafts and repeated descriptions can reduce the text sent to the model. LLM results from MCP retain their origin. Adjust batch size, parallel requests and token limits in the MCP queue settings. The portable app includes the `--translation-worker` command for clients that can run local commands. Codex subscription use requires a signed-in Codex CLI.
-- The worker starts requests faster when Windows has sufficient available commit memory. It isolates rejected lines, retries storage contention without rerunning the model and can reconstruct game markers on small retries. CK3 numbered icons, dynamic localization references and supported split scope expressions are protected.
+**Fix all** opens a preview for the matching launcher playset. Check the mods, output destinations, keys, local matches, model and batch count. **Apply and write** uses a signed-in Codex CLI (ChatGPT subscription, GPT-6 Luna) for the remaining text and writes active project translations to the listed destinations. This may use subscription quota. Back up your work before writing directly into Workshop mods. Steam updates can replace local files. Hash collisions and missing source text still need manual investigation.
 
-**Performance test on Windows.** With GPT-6 Luna via Codex, 4,000 short synthetic English-to-Russian lines and a limit of 40 processes, the same 50-line batches took 92.03 seconds instead of 132.30 seconds (**1.44× throughput**). With 100-line batches the run took 83.09 seconds (**1.59×** compared with the original 50-line run). Reported input fell from 1,063,812 to 583,734 tokens (45% less). All 4,000 lines passed technical checks in each run. These are individual runs of the translation worker. Longer events, provider limits and available memory affect real collections.
-
-**Coming from 1.0.1?** In the library, select your mods and click **Use glossary** to compare local suggestions with the original text before spending tokens. Automatic matches from other mods require both the key and the original text to match. Conflicting translations are excluded. In MCP, compare `remaining`, `glossary` and `after_glossary` in `collection_report`, then check the final outbound count in the preview. In Workshop search, click column headings to sort or use **Workshop** in a result group to open the original mod.
-
-**Library status during indexing.** While LexLoom checks installed translations, mods with unresolved coverage show **Checking…**. The remaining count and colored bar appear once the check finishes. An installed translation can already cover the missing lines.
+- For English → Russian in CK3, the regular translation queue now detects likely English sentences even if the Russian file differs from the original. It checks reused text too. Names, mixed-language strings and short labels can still require review.
+- In MCP, use `group=remaining` and explicitly request `finish=write` for game files. LexLoom can write previously applied translations without sending them to the model again. Use `ck3_game_coverage` after writing. The default `finish=apply` updates the library only.
+- Fixed discovery of Workshop translations containing author build manifests, output paths masked by other Workshop mods, and malformed CK3 escapes in generated text. Project IDs, history and existing queues are preserved.
 
 ### Install or update
 
@@ -21,9 +16,9 @@ Extract the entire archive into a new folder. Open the file listed below. No Pyt
 
 | Platform | Archive | Open |
 |---|---|---|
-| Windows x64 | `LexLoom-1.1.0-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
-| Linux x64 | `LexLoom-1.1.0-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
-| macOS 14+ Apple Silicon | `LexLoom-1.1.0-darwin-arm64.zip` | `CK3LocalizationManager.app` |
+| Windows x64 | `LexLoom-1.1.1-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
+| Linux x64 | `LexLoom-1.1.1-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
+| macOS 14+ Apple Silicon | `LexLoom-1.1.1-darwin-arm64.zip` | `CK3LocalizationManager.app` |
 
 Each archive has a separate `.sha256` checksum. Linux (Ubuntu 22.04+ with a graphical desktop) and macOS support is preliminary. No commercial code signature. The macOS app is ad-hoc signed and has not been notarized.
 
@@ -33,20 +28,15 @@ The optional [Community Database](https://steamcommunity.com/sharedfiles/filedet
 
 ## Русский
 
-### Новое в 1.1.0
+### Новое в 1.1.1
 
-**Перевод всей коллекции с применением в LexLoom.** Переподключите MCP-клиент и попросите его перевести все моды выбранной игры. Проверьте в предпросмотре игру, языки, список модов, локальные совпадения, модель, ограничения пакетов и способ завершения. В режиме `finish=apply` вы вместе с запуском разрешаете применить готовую очередь в библиотеке. Открывать каждый черновик больше не нужно. Чтобы сразу получить игровые файлы, явно выберите `finish=write` при подтверждении начального расчёта. Исполнитель запишет активные переводы проектов по указанным в плане назначениям и при повторе пропустит уже записанные проекты.
+**Проверка запуска CK3.** В библиотеке на панели журнала CK3 нажмите **Подробнее → Сверить файлы**. LexLoom сопоставит конфигурацию запуска, файлы локализации и последний журнал ошибок. Сводка показывает ключи с конфликтами хешей и ключи без доступного перевода. **Пустой оригинал** входит в число отсутствующих переводов. Выберите тип проблемы или найдите ключ, чтобы увидеть вторую сторону конфликта либо мод и путь к файлу, если они известны. Старый журнал помечается отдельно. **100% в индексе** относится к библиотеке. На результат в игре влияют порядок загрузки и движок.
 
-- LexLoom повторно сверяет план и глоссарий, защищает ручные и проверенные переводы и сохраняет действие для отмены в каждом затронутом проекте. Счётчик «Применено» виден в разделе **MCP → Очередь переводов**. Для отмены откройте историю проекта. Если план изменился, применение остановится, а полученные тексты останутся в очереди.
-- Чтобы сначала проверить предложения, попросите **только черновики**. Новые очереди MCP по умолчанию применяют переводы автоматически. Для проверки до применения задайте `finish=review`. У старых очередей сохраняется исходный режим. Старые входящие автоматически не применяются. Обновление добавляет локальные записи очереди и применения с сохранением идентификаторов проектов и истории.
-- Глоссарий, память переводов, подходящие черновики и повторяющиеся описания помогают уменьшить объём текста для модели. Результаты LLM через MCP сохраняют своё происхождение. Размер пакетов, число параллельных запросов и лимиты токенов настраиваются в очереди MCP. В сборку включена команда `--translation-worker` для клиентов, которые могут выполнять локальные команды. Для работы по подписке Codex нужен вход в Codex CLI.
-- При достаточном запасе памяти Windows исполнитель быстрее запускает запросы. Он отдельно обрабатывает отклонённые строки, при занятой базе повторяет сохранение без нового вызова модели и умеет восстанавливать игровые маркеры в небольших повторных пакетах. Защищены нумерованные иконки CK3, динамические ссылки локализации и поддерживаемые фрагменты выражений игрового скрипта.
+**Исправить всё** открывает предпросмотр для соответствующего набора лаунчера. Проверьте моды, места записи, ключи, локальные совпадения, модель и количество пакетов. **Применить и записать** переводит остаток через Codex CLI с авторизацией ChatGPT и моделью GPT-6 Luna, затем записывает активные переводы проектов по указанным назначениям. Расходуется лимит подписки. Перед прямой записью в моды Workshop сохраните резервную копию. Steam может заменить локальные файлы при обновлении. Конфликты хешей и отсутствие исходного текста требуют ручной проверки.
 
-**Замер в Windows.** На 4 000 коротких синтетических строк с английского на русский через GPT-6 Luna в Codex при лимите 40 процессов одинаковые пакеты по 50 строк заняли 92,03 секунды вместо 132,30 (**в 1,44 раза быстрее**). С пакетами по 100 строк перевод занял 83,09 секунды (**в 1,59 раза быстрее** исходного прогона по 50 строк). По отчёту Codex расход входных токенов снизился с 1 063 812 до 583 734 (на 45%). Во всех прогонах техническую проверку прошли все 4 000 строк. Это отдельные замеры исполнителя. На реальных коллекциях результат зависит от длины событий, ограничений сервиса и доступной памяти.
-
-**Если вы обновляетесь с 1.0.1.** В библиотеке выделите моды и нажмите **По глоссарию**, чтобы сравнить локальные предложения с оригиналом до расхода токенов. Для автоматического заимствования из другого мода должны совпасть и ключ, и исходный текст. Противоречивые варианты исключаются. В MCP сравните `remaining`, `glossary` и `after_glossary` в отчёте `collection_report`, затем проверьте итоговое число строк для модели в предпросмотре. В русификаторах нажмите на заголовок столбца для сортировки или на **Workshop** в группе результатов, чтобы открыть оригинальный мод.
-
-**Статус при индексации.** Пока LexLoom сопоставляет установленные русификаторы, у модов с ещё неясным покрытием отображается **Проверка…**. Остаток и цветная полоска появятся после проверки. Недостающие строки могут уже быть переведены в другом моде.
+- При переводе CK3 с английского на русский обычная очередь распознаёт вероятные английские предложения, даже если текст в русском файле отличается от оригинала. Проверяются и повторно используемые переводы. Имена, смешанный текст и короткие подписи могут требовать проверки.
+- В MCP используйте `group=remaining` и явно запросите `finish=write` для записи в игру. Ранее применённые переводы можно записать без повторной отправки модели. После записи выполните `ck3_game_coverage`. По умолчанию `finish=apply` обновляет только библиотеку.
+- Исправлены обнаружение русификаторов Workshop с манифестом авторской сборки, перекрытие путей выходных файлов другими модами Workshop и некорректное экранирование в создаваемом тексте CK3. Идентификаторы проектов, история и существующие очереди сохраняются.
 
 ### Установка и обновление
 
@@ -54,9 +44,9 @@ The optional [Community Database](https://steamcommunity.com/sharedfiles/filedet
 
 | Платформа | Архив | Что открыть |
 |---|---|---|
-| Windows x64 | `LexLoom-1.1.0-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
-| Linux x64 | `LexLoom-1.1.0-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
-| macOS 14+ Apple Silicon | `LexLoom-1.1.0-darwin-arm64.zip` | `CK3LocalizationManager.app` |
+| Windows x64 | `LexLoom-1.1.1-windows-x86_64.zip` | `CK3LocalizationManager.exe` |
+| Linux x64 | `LexLoom-1.1.1-linux-x86_64.tar.gz` | `CK3LocalizationManager` |
+| macOS 14+ Apple Silicon | `LexLoom-1.1.1-darwin-arm64.zip` | `CK3LocalizationManager.app` |
 
 Для каждого архива приложена контрольная сумма `.sha256`. Поддержка Linux (Ubuntu 22.04+ с графическим рабочим столом) и macOS предварительная. Коммерческой подписи нет. На macOS используется локальная подпись ad hoc, нотариализация не проводилась.
 

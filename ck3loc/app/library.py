@@ -157,9 +157,13 @@ def _metadata(game: GameProfile, path: Path) -> tuple[str, str]:
     return path.name, ""
 
 
-def _excluded(path: Path) -> bool:
+def _excluded(path: Path, *, workshop: bool = False) -> bool:
     if (path / "ck3loc-database.json").is_file():
         return True
+    # A published translation can contain its author's build manifest.
+    # Only a local output owned by this installation is a generated patch.
+    if workshop:
+        return False
     manifest = path / ".ck3loc/manifest.json"
     if not manifest.resolve().is_relative_to(path):
         return True
@@ -291,7 +295,7 @@ class Library:
                         ):
                             continue
                         mod_id = "local_" + hashlib.sha256(key.encode()).hexdigest()
-                    if key in seen or mod_id in ids or _excluded(canonical):
+                    if key in seen or mod_id in ids or _excluded(canonical, workshop=source == 'workshop'):
                         continue
                     seen.add(key)
                     ids.add(mod_id)

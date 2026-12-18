@@ -124,7 +124,7 @@ Rectangle {
                                  : ["Всего модов","Без перевода","Неполный","Переведено","Чужой перевод","Ошибки"]
     property var tileHint: card ? ["В оригинале", s.stats.eligible ? coverage(s.stats.translated,s.stats.eligible)+t(" покрытия") : "Покрытие",
                                      "Включая устар.","Обновить","Другим модом","Локализация"]
-                                 : ["В библиотеке","0% покрытия","1–99% покрытия","100% покрытия","Другими модами","Локализация"]
+                                 : ["В библиотеке","0% покрытия","1–99% покрытия",s.game==="ck3"?"100% в индексе":"100% покрытия","Другими модами","Локализация"]
     Shortcut { sequence: "F5"; onActivated: bridge.refresh() }
     Shortcut { sequence: "Ctrl+F"; enabled: records.visible || !s.system; onActivated: { if (records.visible) records.focusSearch(); else if (card) { bridge.tab(1); editorView.focusSearch() } else library.focusSearch() } }
     Shortcut { sequence: "Ctrl+Shift+F"; onActivated: root.cmd("search") }

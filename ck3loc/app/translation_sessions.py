@@ -69,6 +69,8 @@ def catalog(preview: dict) -> dict:
             'For a direct request to translate mods the default is finish=apply (active library, undoable, never write files). '
             'For drafts use finish=review. Offer finish=write for game files with explicit permission in the '
             'initial cost summary. Explain that this writes active project outputs at the previewed destinations. '
+            'Use group=remaining for all gaps, including detected English prose in Russian CK3 localization. '
+            'When game writes are authorized up front use finish=write and verify status=written. '
             'Preview a snapshot. Explicit arguments override desktop defaults. Reuse matching pending '
             'LLM drafts unless reuse_drafts=false. No model calls. Inspect session_status pages '
             'before approval, then control resume. Use client=codex for Codex subscription (default gpt-6-luna); '
@@ -83,8 +85,9 @@ def catalog(preview: dict) -> dict:
                  include_local=dict(type='boolean'), limit=dict(type='integer', minimum=1, maximum=500)), []),
         'translation_session_control': (
             'After approval resume (also authorizes automatic library changes for finish=apply), '
-            'pause, reclaim abandoned batches or discard only this snapshot.',
-            dict(_ID, finish=create['finish'], context_window=create['context_window'],response_tokens=create['response_tokens'],
+            'pause, reclaim abandoned batches or discard only this snapshot. Set preview_only=true '
+            'to guard against changes since preview when resuming or discarding.',
+            dict(_ID, finish=create['finish'], preview_only=dict(type='boolean'), context_window=create['context_window'],response_tokens=create['response_tokens'],
                  workers=create['workers'],
                  action=dict(type='string', enum=['resume','pause','reclaim','discard'])),
             ['session_id','action']),
@@ -103,7 +106,8 @@ def catalog(preview: dict) -> dict:
         'translation_session_review': (
             'Finalize or retry the previewed finish mode. Review transfers to agent_inbox, apply activates '
             'eligible results in the library. Only pass apply=true to promote a previous review when explicitly requested. '
-            'Only finish=write queues write files.', dict(_ID,apply=dict(type='boolean')), ['session_id']),
+            'Only finish=write queues write files. After CK3 writes run ck3_game_coverage '
+            'to check the last launch. Never equate library completion with game coverage.', dict(_ID,apply=dict(type='boolean')), ['session_id']),
     }
 
 
@@ -178,7 +182,9 @@ def _create(con, scope, library, args):
     opts.update(provider='external_llm')
     rows = []
     plan = _plan(library, opts, rows, 0, 2**31, outbound_only=True)
-    if not plan['total']:
+    from .session_apply import pending_outputs
+    pending = pending_outputs(library, plan['projects']) if not opts.get('selection_id') else {}
+    if not plan['total'] and not (finish=='write' and pending):
         raise ValueError('No translation needed')
     sid = uuid.uuid4().hex
     guidance = _guidance(library, {r['id'] for r in rows})
@@ -189,7 +195,9 @@ def _create(con, scope, library, args):
                 game=library.profile.id, source=library.source, target=library.target,
                 local=plan['reused'], total=plan['total'], outbound=len(rows), mode=mode,
                 max_rows=cap, parallelism=parallel, calibrate=calibrate, deduplicate=dedup)
-    meta['destinations'] = {p['id']:p['write'] for p in plan['projects'] if p['keys'] or p['reused']}
+    meta['pending_outputs'] = pending
+    meta['destinations'] = {p['id']:p['write'] for p in plan['projects']
+                            if p['keys'] or p['reused'] or p['id'] in pending}
     seen = {}
     templates = {}
     variants = 0
@@ -620,6 +628,8 @@ def _execute(library, name: str, args: dict) -> dict:
                 raise ValueError('Choose the finish mode at initial approval only')
             meta['finish'] = args['finish']
             con.execute('UPDATE sessions SET meta=? WHERE id=?',(_encode(meta),sid))
+        if args.get('preview_only') and state != 'preview':
+            raise ValueError('Translation session already started')
         if action == 'discard':
             for table,field in [('leases','sid'),('repairs','sid'),('repair_rounds','sid'),('repair_caps','sid'),('chunks','sid'),('units','sid'),('reused','sid'),('selections','sid'),('hints','sid'),('sessions','id')]:
                 con.execute(f'DELETE FROM {table} WHERE {field}=?',(sid,))
@@ -686,7 +696,7 @@ def _execute(library, name: str, args: dict) -> dict:
                 review = apply_session(library,con,sid,meta)
                 if meta.get('finish')=='write':
                     from .session_apply import write_session
-                    review = write_session(library,sid,review,meta['destinations'])
+                    review = write_session(library,sid,review,meta['destinations'],meta.get('pending_outputs'))
                 if promote:
                     receipt = stats.get('review',{}).get('receipt')
                     if receipt:

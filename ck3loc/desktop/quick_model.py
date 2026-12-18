@@ -1,7 +1,7 @@
 """Qt adapter for the library and editor. Workers send immutable snapshot results."""
 from __future__ import annotations
 
-from collections import deque
+from collections import Counter, deque
 from dataclasses import replace
 from itertools import islice
 from pathlib import Path
@@ -229,6 +229,14 @@ class Workspace(QObject):
         self.applied_since = time.time()
         self.checking_applied = False
         self.workshop_timer.timeout.connect(self._check_applied)
+        self.audit_rows = []
+        self.audit_english = []
+        self.suspect_counts = Counter()
+        self.audit_signature = None
+        self.audit_busy = False
+        self.journal_timer = QTimer(self, interval=30000)
+        self.journal_timer.timeout.connect(self._check_journal)
+        self.journal_timer.start()
         self.workshop_timer.start()
         self.item_retry = QTimer(self,interval=1000,singleShot=True)
         self.item_retry.timeout.connect(self._search_item)
@@ -281,7 +289,8 @@ class Workspace(QObject):
         self.finished = False
         self.queue = None
         self._order_cache = None
-        self._data = dict(game='',gameName='',repository=publication.REPOSITORY,databaseUrl=publication.DATABASE,
+        self.repair_plan = None
+        self._data = dict(repair={}, repairBusy=False, repairMessage='', audit={}, auditRunning=False, auditError='', suspectCount=0, auditRevision=0, game='',gameName='',repository=publication.REPOSITORY,databaseUrl=publication.DATABASE,
                           games=game_tiles(cfg.get('steam_path',''), config=cfg),
                           dark=uses_dark(cfg['theme']),compact=cfg.get('compact',False),version=__version__,
                           uiLang=i18n.current_language(),theme=cfg['theme'],updateReminder={},
@@ -442,7 +451,7 @@ class Workspace(QObject):
 
     @Slot(str)
     def choose(self, game):
-        if game not in PROFILES or self.state['busy'] or game == self.state['game']:
+        if game not in PROFILES or self.state['repairBusy'] or self.state['busy'] or game == self.state['game']:
             return
         if game != self.state['game']:
             if game != 'ck3':
@@ -570,6 +579,14 @@ class Workspace(QObject):
         self._data['mcpChecking'] = False
         self.stop = Event()
         self.generation += 1
+        self.audit_rows = []
+        self.audit_english = []
+        self.suspect_counts = Counter()
+        self.audit_signature = None
+        self.audit_busy = False
+        self.repair_plan = None
+        self._data.update(repair={}, repairBusy=False, repairMessage='', audit={}, auditRunning=False, auditError='', suspectCount=0,
+                          auditRevision=self._data['auditRevision'] + 1)
         self.applied_cursor = 0
         self.applied_since = time.time()
         self.checking_applied = False
@@ -610,6 +627,7 @@ class Workspace(QObject):
         epoch, stop, send = self.generation, self.stop, self.received.emit
         self.library = library
         self.queue = queue = ScanQueue(library,stop)
+        self._check_journal()
         self.discovered = ids = []
 
         def discover():
@@ -671,6 +689,43 @@ class Workspace(QObject):
         if epoch != self.generation or self.stop.is_set():
             if kind == 'steamUpload':
                 self._emit(uploading=False)
+            return
+        if kind == 'repairProgress':
+            self._data['pollingRepair'] = False
+            if (self.repair_plan and not isinstance(result, Exception)
+                    and self.repair_plan['session_id'] == result['session_id']):
+                self._data['repairProgress'] = f"{result['done']} / {result['outbound']}"
+            return
+        if kind == 'repairCancel':
+            return
+        if kind in ('repairPreview', 'repairApply'):
+            if kind == 'repairPreview' and not isinstance(result, Exception):
+                self.repair_plan = result
+                info = {k:result[k] for k in ('session_id','total','outbound','local','model','initial_batches')}
+                info['outputs'] = [p['name']+' • '+tr('В мод' if result['destinations'][p['id']]=='in_mod' else 'Патч')
+                                   for p in result['projects'] if p['id'] in result['destinations']]
+                self._emit(repairBusy=False, repair=info)
+                return
+            plan, self.repair_plan = self.repair_plan, None
+            if isinstance(result, Exception):
+                message = (tr('Нет строк для перевода') if str(result)=='No translation needed'
+                           else tr('Ошибка')+' • '+str(result))
+            else:
+                message = (tr('Применено')+' '+str(result['applied'])+' • '+tr('Файлы')
+                           +' '+str(result['files']))
+            self._emit(repairBusy=False, repair={}, repairMessage=message)
+            if plan:
+                self.reconcile(set(plan['destinations']), disk=True)
+                self._check_journal(force=True)
+            return
+        if kind == 'gameAudit':
+            self.audit_busy = False
+            if isinstance(result, Exception):
+                self._emit(auditRunning=False, auditError=str(result))
+            else:
+                summary, self.audit_rows = result
+                self._emit(auditRunning=False, auditError='', audit=summary,
+                           auditRevision=self._data['auditRevision'] + 1)
             return
         if kind == 'appliedChanges':
             self.checking_applied = False
@@ -842,7 +897,14 @@ class Workspace(QObject):
             if isinstance(result,Exception):
                 self.note(result)
             elif not self.match_dirty and not self.state['busy']:
-                result, self.term_index, counts, patches, self.patch_counts = result
+                result, self.term_index, counts, patches, self.patch_counts, self.audit_english = result
+                counts_by_mod = Counter(mid for _, _, _, mid in self.audit_english)
+                for mid in self.suspect_counts.keys() | counts_by_mod.keys():
+                    if self.suspect_counts[mid] != counts_by_mod[mid]:
+                        self._row_cache.pop(mid, None)
+                self.suspect_counts = counts_by_mod
+                self._emit(suspectCount=len(self.audit_english),
+                           auditRevision=self._data['auditRevision'] + 1)
                 for mid in self.patch_stats.keys() | patches.keys():
                     if self.patch_stats.get(mid)!=patches.get(mid):
                         self._row_cache.pop(mid,None)
@@ -1314,7 +1376,7 @@ class Workspace(QObject):
         return dict(id=key,name=mod.name,steam=mod.source=='workshop',group=group,problem=problem,hidden=hidden,
                     patch=patch,linked=bool(view and view.linked in self.views),role=role,glossary=self.term_counts.get(key,0),
                     position=member['position'] if member else 0,enabled=member['enabled'] if member else True,
-                    status=tr(status),selected=key in self.selected,
+                    status=tr(status),suspects=self.suspect_counts[key] if stats else 0,selected=key in self.selected,
                     segments=view.segments if stats and not patch else {},
                     llmDrafts=view.llm_drafts if view else 0, mcpDrafts=view.mcp_drafts if view else 0,
                     mcpActive=view.mcp_active if view else 0,
@@ -1323,6 +1385,52 @@ class Workspace(QObject):
                     total=view.summary['all'] if pending else stats['all'] if stats else -1,left=stats['remaining'] if stats else -1,
                     done=stats['translated'] if stats else -1,changed=mod.modified,updated=self.dates.get(key,'') if view else '',
                     sources=tr('Сторонний перевод') if patch else self.providers.get(key,'') if view and not pending else '')
+
+    def _check_journal(self, force=False):
+        if not self.library or self.library.profile.id != 'ck3' or self.stop.is_set():
+            return
+        from ck3loc.app.game_audit import journal, launch_signature
+        if self.audit_busy:
+            return
+        try:
+            sig = launch_signature()
+        except OSError as exc:
+            self._emit(auditError=str(exc))
+            return
+        if not force and sig == self.audit_signature:
+            return
+        self.audit_signature = sig
+        self.audit_busy = True
+        self._emit(auditRunning=True, auditError='')
+        library = self.library
+        stop = self.stop
+
+        def check():
+            summary, rows = journal(sig)
+            if force:
+                from ck3loc.app.game_audit import last_launch
+                rows = []
+                summary.update(last_launch(library, details=rows, cancelled=stop.is_set))
+            return summary, rows
+
+        self._submit('gameAudit', '', check, -1)
+
+    @Slot(str, str, int, result='QVariantMap')
+    def auditPage(self, group, query, page):
+        from itertools import chain
+        term = query.strip().casefold()
+        start = max(page, 0) * 80
+        result = []
+        total = 0
+        for kind, key, note, mid in chain(self.audit_rows, self.audit_english):
+            if group and group != kind:
+                continue
+            if term and term not in key.casefold() and term not in note.casefold():
+                continue
+            if start <= total < start + 80:
+                result.append(dict(kind=kind, key=key, note=note, mid=mid))
+            total += 1
+        return dict(total=total, rows=result)
 
     def _resolve_matches(self) -> None:
         if not self.match_dirty or self.match_pending or self.state['busy']:
@@ -1366,7 +1474,10 @@ class Workspace(QObject):
             terms = TermIndex(library,active)
             summaries = {m.mod_id:patch_summary(m,snapshots[m.mod_id],mods,views,cache)
                          for m in patches if not stop.is_set()}
-            return result,terms,terms.counts(active),summaries,cache
+            from ck3loc.app.game_audit import suspect_lines
+            english = (suspect_lines(mods, active) if library.profile.id=='ck3' and
+                       library.target=='russian' and not stop.is_set() else [])
+            return result,terms,terms.counts(active),summaries,cache,english
         self._submit('matched','',find,2)
 
     @Slot()
@@ -3083,8 +3194,54 @@ class Workspace(QObject):
         if field in ('prompt', 'english', 'json'):
             QGuiApplication.clipboard().setText(self.state['connection'][field])
 
+    @Slot(result=str)
+    def repairProgress(self):
+        if not self.repair_plan:
+            return ''
+        if not self._data.get('pollingRepair'):
+            library, sid = self.library, self.repair_plan['session_id']
+            self._data['pollingRepair'] = True
+            self._submit('repairProgress', sid, lambda: execute(
+                library, 'translation_session_status', dict(session_id=sid)))
+        return self._data.get('repairProgress', '')
+
+    @Slot(int, result='QVariantList')
+    def repairPage(self, offset):
+        from .game_repair import page
+        plan = self.repair_plan
+        if not plan or not 0 <= offset < plan['total']:
+            return []
+        names = {p['id']: p['name'] for p in plan['projects']}
+        rows = page(self.library, plan, offset)
+        return [dict(name=names.get(r['project'], r['project']), key=r['key'],
+                     route=r.get('method', 'Codex'), text=r.get('text') or r.get('target', ''))
+                for r in rows]
+
+    def _repair(self, action):
+        from . import game_repair
+        library, plan = self.library, self.repair_plan
+        if (not library or library.profile.id != 'ck3' or self.state['repairBusy']
+                or self.state['busy']):
+            return
+        if action == 'repairPreview' and not plan:
+            self._emit(repairBusy=True, repairMessage='', repairProgress='', pollingRepair=False)
+            self._submit(action, '', lambda: game_repair.preview(library))
+        elif action == 'repairApply' and plan:
+            self._emit(repairBusy=True)
+            self._submit(action, '', lambda: game_repair.apply(library, plan))
+        elif action == 'repairCancel' and plan:
+            self.repair_plan = None
+            self._emit(repair={})
+            self._submit(action, '', lambda: game_repair.discard_preview(library, plan['session_id']))
+
     @Slot(str)
     def command(self, name):
+        if name in ('repairPreview', 'repairApply', 'repairCancel'):
+            self._repair(name)
+            return
+        if name == 'gameAudit':
+            self._check_journal(force=True)
+            return
         if (name=='home' and self.state['system']=='records' and self.state['section']=='links'
                 and self.state['lookupFromHub']):
             self.report_serial += 1

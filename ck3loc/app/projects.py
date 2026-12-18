@@ -94,6 +94,9 @@ def _line(scope: tuple, revision: str, row: Row, unit: sqlite3.Row | None, catal
         category = 'invalid'
     elif own and data.get('status')=='approved':
         category = 'translated'
+    elif (own and scope[0] == 'ck3' and scope[2:] == ('english','russian')
+          and not jobs.protected_unit(unit) and status.english_prose(target, row.key, row.file)):
+        category = 'placeholder'
     elif status.placeholder(row.text, target, catalog=catalog and not own, key=row.key, file=row.file,
                             game=scope[0], english_to_russian=scope[2:]==('english','russian') and not own):
         category = 'placeholder'
